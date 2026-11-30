@@ -269,7 +269,7 @@ test('LoS: tree blocks vision and shot; rock allows vision/shot + cover; bush bl
   assert.ok(coverCalc.chance < openCalc.chance);
 });
 
-test('stealth visibility: hidden to non-snipers, spotted by sniper, revealed on adjacency or attack', () => {
+test('stealth visibility: hidden to non-snipers, spotted by sniper within 4 tiles, revealed on adjacency or attack', () => {
   let state = makeFlatState();
   const sun = getUnit(state, 'sun');
   sun.x = 5;
@@ -283,12 +283,14 @@ test('stealth visibility: hidden to non-snipers, spotted by sniper, revealed on 
   borz.facing = 6;
 
   const karvaly = getUnit(state, 'karvaly');
-  karvaly.x = 9;
+  karvaly.x = 10;
   karvaly.y = 5;
   karvaly.facing = 6;
 
   assert.equal(canUnitSeeUnit(state, borz, getUnit(state, 'sun')), false);
-  assert.equal(canUnitSeeUnit(state, karvaly, getUnit(state, 'sun')), true);
+  assert.equal(canUnitSeeUnit(state, karvaly, getUnit(state, 'sun')), false); // dist 5 > 4
+  karvaly.x = 9;
+  assert.equal(canUnitSeeUnit(state, karvaly, getUnit(state, 'sun')), true); // dist 4 <= 4
 
   const moved = applyAction(state, { type: 'MOVE', unitId: 'sun', toX: 7, toY: 5 }).state;
   assert.equal(getUnit(moved, 'sun').isSneaking, false);
@@ -304,7 +306,7 @@ test('stealth visibility: hidden to non-snipers, spotted by sniper, revealed on 
   assert.equal(getUnit(s2, 'sun').isSneaking, false);
 });
 
-test('traps: max 3, sniper sees within 5 tiles, ground enemy stops, takes damage and loses 15 AP', () => {
+test('traps: max 3, sniper sees within 4 tiles, ground enemy stops, takes damage and loses 15 AP', () => {
   let state = makeFlatState();
   const sun = getUnit(state, 'sun');
   sun.x = 5;
@@ -318,7 +320,7 @@ test('traps: max 3, sniper sees within 5 tiles, ground enemy stops, takes damage
   const fourth = applyAction(state, { type: 'PLACE_TRAP', unitId: 'sun', x: 4, y: 5 });
   assert.ok(fourth.error);
 
-  const trap = state.traps[0];
+  const trap = state.traps[0]; // (6,5)
   const borz = getUnit(state, 'borz');
   borz.x = 8;
   borz.y = 5;
@@ -329,9 +331,9 @@ test('traps: max 3, sniper sees within 5 tiles, ground enemy stops, takes damage
   karvaly.facing = 6;
 
   assert.equal(canUnitSeeTrap(state, borz, trap), false);
-  assert.equal(canUnitSeeTrap(state, karvaly, trap), true);
-  karvaly.x = 12;
-  assert.equal(canUnitSeeTrap(state, karvaly, trap), false);
+  assert.equal(canUnitSeeTrap(state, karvaly, trap), true); // dist 4 <= 4
+  karvaly.x = 11;
+  assert.equal(canUnitSeeTrap(state, karvaly, trap), false); // dist 5 > 4
 
   state = applyAction(state, { type: 'END_TURN' }).state;
   state = applyAction(state, { type: 'START_TURN' }).state;
@@ -586,46 +588,104 @@ test('CTF mode: own flag unsteppable, dropped flag stays on ground, victory on a
   assert.equal(state.winner, 'red');
 });
 
-test('Breakthrough mode: neutral traps spotted by sniper, destroyed by puffball, ground unit wins at goal', () => {
-  let state = createInitialState('tolgyes', { skipSetup: true, modeId: 'breakthrough' });
-  assert.ok(state.traps.some((t) => t.team === 'neutral'));
+test('Breakthrough mode: 50% neutral traps outside deploy zones, puffball clears traps, and full-squad >= enemy victory', () => {
+  const allTrapsState = createInitialState('tolgyes', { skipSetup: true, modeId: 'breakthrough', rng: () => 0.1 });
+  const redZone = allTrapsState.map.deployZones.red;
+  const blueZone = allTrapsState.map.deployZones.blue;
+  const inZone = (x, y, z) => x >= z.minX && x <= z.maxX && y >= z.minY && y <= z.maxY;
 
+  let expectedEligible = 0;
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      if (inZone(x, y, redZone) || inZone(x, y, blueZone)) continue;
+      if (TERRAIN[allTrapsState.map.tiles[y][x]].trappable) expectedEligible += 1;
+    }
+  }
+  assert.equal(allTrapsState.traps.length, expectedEligible);
+  assert.equal(
+    allTrapsState.traps.some((t) => inZone(t.x, t.y, redZone) || inZone(t.x, t.y, blueZone)),
+    false
+  );
+
+  const noTrapsState = createInitialState('tolgyes', { skipSetup: true, modeId: 'breakthrough', rng: () => 0.9 });
+  assert.equal(noTrapsState.traps.length, 0);
+
+  // Sniper spots neutral trap at <= 4 tiles and not at 5 tiles, puffball destroys traps in 2x2
+  let state = createInitialState('tolgyes', { skipSetup: true, modeId: 'breakthrough', rng: () => 0.1 });
   for (let y = 0; y < 16; y++) {
     for (let x = 0; x < 16; x++) state.map.tiles[y][x] = 'grass';
   }
-
-  const firstTrap = state.traps[0]; // (5,6)
+  const sampleTrap = state.traps.find((t) => t.x === 6 && t.y === 6);
+  assert.ok(sampleTrap);
   const bagoly = getUnit(state, 'bagoly');
   bagoly.x = 2;
   bagoly.y = 6;
   bagoly.facing = 2;
-  assert.equal(canUnitSeeTrap(state, bagoly, firstTrap), true);
+  assert.equal(canUnitSeeTrap(state, bagoly, sampleTrap), true); // dist 4
+  bagoly.x = 1;
+  assert.equal(canUnitSeeTrap(state, bagoly, sampleTrap), false); // dist 5
 
-  // Flying Sniper landing on goal does not win while ground allies are alive
-  bagoly.x = 6;
-  bagoly.y = 7;
-  bagoly.ap = 45;
-  state = applyAction(state, { type: 'MOVE', unitId: 'bagoly', toX: 7, toY: 7 }).state;
-  assert.equal(state.phase, 'playing');
-
-  // Tank puffball destroys traps in 2x2 area
   const tank = getUnit(state, 'vaddiszno');
   tank.x = 3;
   tank.y = 6;
   tank.ap = 40;
   const beforeTrapCount = state.traps.length;
-  state = applyAction(state, { type: 'ATTACK', unitId: 'vaddiszno', mode: 'aimed', targetX: 5, targetY: 6 }, () => 0.01).state;
+  state = applyAction(state, { type: 'ATTACK', unitId: 'vaddiszno', mode: 'aimed', targetX: 6, targetY: 6 }, () => 0.01).state;
   assert.ok(state.traps.length < beforeTrapCount);
 
-  // Ground unit reaching goal (8,7) wins immediately
-  const mokus = getUnit(state, 'mokus');
-  mokus.x = 8;
-  mokus.y = 6;
-  mokus.ap = 55;
-  state.traps = [];
-  state = applyAction(state, { type: 'MOVE', unitId: 'mokus', toX: 8, toY: 7 }).state;
-  assert.equal(state.phase, 'victory');
-  assert.equal(state.winner, 'red');
+  // Breakthrough victory conditions:
+  // 1) Partial squad in Blue deploy zone does NOT win
+  let s1 = createInitialState('tolgyes', { skipSetup: true, modeId: 'breakthrough', rng: () => 0.9 });
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) s1.map.tiles[y][x] = 'grass';
+  }
+  for (const u of s1.units) {
+    if (u.team === 'blue') u.ammo = 0;
+  }
+  getUnit(s1, 'sun').alive = false;
+  getUnit(s1, 'bagoly').alive = false;
+  getUnit(s1, 'vaddiszno').x = 12;
+  getUnit(s1, 'vaddiszno').y = 12;
+  getUnit(s1, 'mokus').x = 10;
+  getUnit(s1, 'mokus').y = 12;
+  s1 = applyAction(s1, { type: 'MOVE', unitId: 'mokus', toX: 11, toY: 12 }).state;
+  // Both living Red units (2) are in Blue zone, BUT Blue has 4 alive -> 2 < 4 -> NO win yet!
+  assert.equal(s1.phase, 'playing');
+
+  // 2) All 2 living Red units in Blue zone with 3 living Blue units (2 < 3) still NO win; killing 1 Blue unit makes 2 >= 2 -> Red wins immediately!
+  getUnit(s1, 'karvaly').alive = false;
+  getUnit(s1, 'borz').x = 12;
+  getUnit(s1, 'borz').y = 13;
+  getUnit(s1, 'borz').hp = 5;
+  getUnit(s1, 'borz').armor = { front: 0, side: 0, back: 0 };
+  getUnit(s1, 'nyest').x = 15;
+  getUnit(s1, 'nyest').y = 15;
+  getUnit(s1, 'roka').x = 14;
+  getUnit(s1, 'roka').y = 15;
+  getUnit(s1, 'vaddiszno').ap = 40;
+  const winAfterKill = applyAction(s1, { type: 'ATTACK', unitId: 'vaddiszno', mode: 'melee', targetX: 12, targetY: 13 }, () => 0.01).state;
+  assert.equal(winAfterKill.phase, 'victory');
+  assert.equal(winAfterKill.winner, 'red');
+
+  // 3) Moving last living unit into enemy deploy zone (including flying Sniper) when >= enemy alive triggers win
+  let s2 = createInitialState('tolgyes', { skipSetup: true, modeId: 'breakthrough', rng: () => 0.9 });
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) s2.map.tiles[y][x] = 'grass';
+  }
+  for (const id of ['vaddiszno', 'mokus', 'sun', 'borz', 'nyest', 'roka']) {
+    getUnit(s2, id).alive = false;
+  }
+  // Red has 1 alive (bagoly flying), Blue has 1 alive (karvaly) -> 1 >= 1 when bagoly enters Blue deploy zone
+  getUnit(s2, 'karvaly').ammo = 0;
+  getUnit(s2, 'karvaly').x = 15;
+  getUnit(s2, 'karvaly').y = 15;
+  const sBagoly = getUnit(s2, 'bagoly');
+  sBagoly.x = 10;
+  sBagoly.y = 12;
+  sBagoly.ap = 45;
+  const winOnStep = applyAction(s2, { type: 'MOVE', unitId: 'bagoly', toX: 11, toY: 12 }).state;
+  assert.equal(winOnStep.phase, 'victory');
+  assert.equal(winOnStep.winner, 'red');
 });
 
 test('KOTH mode: holding points scores at start of turn and reaches 6 points to win', () => {

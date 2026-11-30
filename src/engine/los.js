@@ -90,7 +90,10 @@ export function canUnitSeeUnit(state, observer, target) {
   if (!canUnitSeeTile(state, observer, target.x, target.y)) return false;
 
   if (target.isSneaking && !target.stealthRevealed) {
-    if (observer.detectsStealth) return true;
+    if (observer.detectsStealth) {
+      const range = observer.stealthDetectRange ?? observer.trapDetectRange ?? 4;
+      if (euclideanDist(observer, target) <= range) return true;
+    }
     return chebyshevDist(observer, target) <= 1;
   }
   return true;
@@ -100,7 +103,7 @@ export function canUnitSeeTrap(state, observer, trap) {
   if (!observer.alive || observer.deployed === false || observer.x < 0) return false;
   if (trap.team === observer.team) return true;
   if (!observer.detectsStealth) return false;
-  if (euclideanDist(observer, trap) > (observer.trapDetectRange ?? 5)) return false;
+  if (euclideanDist(observer, trap) > (observer.trapDetectRange ?? 4)) return false;
   return canUnitSeeTile(state, observer, trap.x, trap.y);
 }
 

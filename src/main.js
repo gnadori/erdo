@@ -27,7 +27,6 @@ import {
   drawBushProp,
   drawCtfDeliveryProp,
   drawFlagProp,
-  drawGoalProp,
   drawGroundTile,
   drawKothPointProp,
   drawRockProp,
@@ -989,8 +988,18 @@ function updateTooltip(visibility, reachable = null) {
     html += `<div style="color:#665745">Ködös terület (utoljára látott terep)</div>`;
   }
 
-  if (state.gameMode === 'breakthrough' && state.objectivesState?.goals?.some((g) => g.x === gx && g.y === gy)) {
-    html += `<div style="color:#8f6814"><b>Célpont:</b> Átjutási szentély</div>`;
+  if (state.gameMode === 'breakthrough') {
+    const targetZone = state.objectivesState?.targetZones?.[viewTeam] || state.map.deployZones?.[getOtherTeam(viewTeam)];
+    if (
+      targetZone &&
+      gx >= targetZone.minX &&
+      gx <= targetZone.maxX &&
+      gy >= targetZone.minY &&
+      gy <= targetZone.maxY &&
+      TERRAIN[state.map.tiles[gy][gx]]?.passable
+    ) {
+      html += `<div style="color:#8f6814"><b>Átjutási célzóna:</b> Juttasd ide az összes élő harcosod (≥ ellenfél létszáma)!</div>`;
+    }
   } else if (state.gameMode === 'koth' && state.objectivesState?.kothPoints) {
     const kp = state.objectivesState.kothPoints.find((p) => p.x === gx && p.y === gy);
     if (kp) html += `<div style="color:#8f6814"><b>Domb pont ${kp.id} (${kp.label})</b></div>`;
@@ -1232,10 +1241,16 @@ function getCarriedFlagTeam(unitId) {
 
 function renderModeObjectives(isDeploy, visibility) {
   const viewTeam = getViewTeam();
-  if (state.gameMode === 'breakthrough' && state.objectivesState?.goals) {
-    for (const g of state.objectivesState.goals) {
-      if (isDeploy || state.explored[viewTeam][g.y][g.x]) {
-        drawGoalProp(ctx, g.x, g.y, cam);
+  if (state.gameMode === 'breakthrough') {
+    const targetZone = state.objectivesState?.targetZones?.[viewTeam] || state.map.deployZones?.[getOtherTeam(viewTeam)];
+    if (targetZone) {
+      for (let gy = targetZone.minY; gy <= targetZone.maxY; gy++) {
+        for (let gx = targetZone.minX; gx <= targetZone.maxX; gx++) {
+          if (!TERRAIN[state.map.tiles[gy][gx]]?.passable) continue;
+          if (isDeploy || state.explored[viewTeam][gy][gx]) {
+            drawTileHighlight(ctx, gx, gy, cam, 'rgba(235, 183, 68, 0.16)', '#ebb744', 1.6);
+          }
+        }
       }
     }
   } else if (state.gameMode === 'koth' && state.objectivesState?.kothPoints) {

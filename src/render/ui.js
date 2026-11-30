@@ -24,7 +24,7 @@ const MODE_HINTS = {
 const CLASS_SUMMARIES = {
   tank: '40 AP · 120 HP · Páncél 12/7/2<br/>Pöffeteg vető (2×2 AoE, 1/3) + Közelharc',
   scout: '55 AP · 75 HP · Látótáv 10<br/>Futás (-40% AP) · Makk pisztoly (5, ∞)',
-  sniper: '45 AP · 70 HP · Repül · Lát osonót/csapdát<br/>Som puska (1, ∞)',
+  sniper: '45 AP · 70 HP · Repül · Lát osonót/csapdát (4)<br/>Som puska (1, ∞)',
   trapper: '50 AP · 85 HP · Osonás · 3 Csapda<br/>Áfonya pisztoly (3, ∞) + Közelharc',
 };
 
@@ -335,7 +335,7 @@ export class TacticalUI {
     this.tooltip.style.top = `${Math.max(8, top)}px`;
   }
 
-  renderObjectivePill(state) {
+  renderObjectivePill(state, viewTeam = state.activeTeam) {
     const mode = GAME_MODES[state.gameMode] || GAME_MODES.elimination;
     if (state.gameMode === 'ctf' && state.objectivesState?.flags) {
       const r = state.objectivesState.flags.red;
@@ -346,7 +346,18 @@ export class TacticalUI {
       const { scores, scoreTarget } = state.objectivesState;
       this.objectivePill.textContent = `Domb · P ${scores.red}/${scoreTarget} · K ${scores.blue}/${scoreTarget}`;
     } else if (state.gameMode === 'breakthrough') {
-      this.objectivePill.textContent = 'Átjutás · Központi szentély';
+      if (state.phase === 'playing' || state.phase === 'victory') {
+        const other = viewTeam === 'red' ? 'blue' : 'red';
+        const targetZone = state.objectivesState?.targetZones?.[viewTeam] || state.map.deployZones?.[other];
+        const myAlive = state.units.filter((u) => u.team === viewTeam && u.alive && u.deployed !== false && u.x >= 0);
+        const enemyAlive = state.units.filter((u) => u.team === other && u.alive && u.deployed !== false && u.x >= 0);
+        const inTarget = targetZone
+          ? myAlive.filter((u) => u.x >= targetZone.minX && u.x <= targetZone.maxX && u.y >= targetZone.minY && u.y <= targetZone.maxY).length
+          : 0;
+        this.objectivePill.textContent = `Átjutás · Célban: ${inTarget}/${myAlive.length} (ell.: ${enemyAlive.length})`;
+      } else {
+        this.objectivePill.textContent = 'Átjutás · Ellenfél zónája';
+      }
     } else {
       this.objectivePill.textContent = `Mód: ${mode.shortName}`;
     }
@@ -377,7 +388,7 @@ export class TacticalUI {
     const teamSuffix = isOnline ? (state.activeTeam === session.localTeam ? ' (Te)' : ' (Ellenfél)') : '';
     this.teamBanner.textContent = `${team.name}${teamSuffix}`;
     this.teamBanner.className = `team-banner ${state.activeTeam}`;
-    this.renderObjectivePill(state);
+    this.renderObjectivePill(state, viewTeam);
 
     if (session.mode === 'lobby' || session.roomStatus === 'waiting') {
       this.shopModal.classList.add('hidden');

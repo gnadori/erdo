@@ -15,7 +15,8 @@ export const GAME_MODES = {
     id: 'breakthrough',
     name: 'Átjutás',
     shortName: 'Átjutás',
-    description: 'Juss át a középső szentélyt védő csapdazáron egy gyalogos egységgel! (Pöffeteg vető rombolja a csapdákat.)',
+    description:
+      'A felállási zónákon kívül minden járható (csapdázható) mezőn 50% eséllyel semleges csapda van. Akkor nyersz, ha az összes élő harcosod az ellenfél felállási zónájában van, és létszámuk nem kevesebb az ellenfél élő harcosainál.',
   },
   koth: {
     id: 'koth',

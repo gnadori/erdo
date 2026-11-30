@@ -32,7 +32,11 @@ function createEmptyExplored(width, height) {
   return Array.from({ length: height }, () => Array(width).fill(false));
 }
 
-function buildObjectivesForMode(map, modeId) {
+function isTileInZone(x, y, zone) {
+  return Boolean(zone && x >= zone.minX && x <= zone.maxX && y >= zone.minY && y <= zone.maxY);
+}
+
+function buildObjectivesForMode(map, modeId, rng = Math.random) {
   if (modeId === 'ctf') {
     const r = map.objectives.flags.red;
     const b = map.objectives.flags.blue;
@@ -51,19 +55,57 @@ function buildObjectivesForMode(map, modeId) {
     };
   }
   if (modeId === 'breakthrough') {
-    const traps = map.objectives.breakthrough.traps.map((pt, idx) => ({
-      id: `trap_n_${idx + 1}`,
-      team: 'neutral',
-      ownerId: null,
-      x: pt.x,
-      y: pt.y,
-      dmg: 24,
-      apLoss: 15,
-    }));
+    const traps = [];
+    const w = map.width;
+    const h = map.height;
+    let trapIdx = 1;
+    const redZone = map.deployZones?.red;
+    const blueZone = map.deployZones?.blue;
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const mx = w - 1 - x;
+        const my = h - 1 - y;
+        if (y * w + x > my * w + mx) continue;
+        if (isTileInZone(x, y, redZone) || isTileInZone(x, y, blueZone)) continue;
+        if (!TERRAIN[map.tiles[y][x]]?.trappable) continue;
+        if (rng() >= 0.5) continue;
+
+        traps.push({
+          id: `trap_n_${trapIdx++}`,
+          team: 'neutral',
+          ownerId: null,
+          x,
+          y,
+          dmg: 24,
+          apLoss: 15,
+        });
+        if (
+          (mx !== x || my !== y) &&
+          !isTileInZone(mx, my, redZone) &&
+          !isTileInZone(mx, my, blueZone) &&
+          TERRAIN[map.tiles[my][mx]]?.trappable
+        ) {
+          traps.push({
+            id: `trap_n_${trapIdx++}`,
+            team: 'neutral',
+            ownerId: null,
+            x: mx,
+            y: my,
+            dmg: 24,
+            apLoss: 15,
+          });
+        }
+      }
+    }
+
     return {
       traps,
       objectivesState: {
-        goals: map.objectives.breakthrough.goals.map((g) => ({ ...g })),
+        targetZones: {
+          red: { ...blueZone },
+          blue: { ...redZone },
+        },
       },
     };
   }
@@ -110,6 +152,7 @@ function buildUnitFromTemplate(entry, overrides = {}) {
     sneakMoveExtraAp: cls.sneakMoveExtraAp ?? 0,
     detectsStealth: !!cls.detectsStealth,
     trapDetectRange: cls.trapDetectRange ?? 0,
+    stealthDetectRange: cls.stealthDetectRange ?? cls.trapDetectRange ?? 0,
     isSprinting: false,
     isSneaking: false,
     stealthRevealed: false,
@@ -154,7 +197,7 @@ export function createInitialState(mapId = 'tolgyes', options = {}) {
   const startingBudget = options.startingBudget ?? STARTING_BUDGET;
   const skipSetup = !!options.skipSetup;
   const skipHandoff = !!options.skipHandoff;
-  const objSetup = buildObjectivesForMode(map, modeId);
+  const objSetup = buildObjectivesForMode(map, modeId, options.rng || Math.random);
 
   if (skipSetup) {
     const units = ROSTER.map((entry) => buildUnitFromTemplate(entry));
@@ -229,6 +272,34 @@ function cloneState(state) {
   return JSON.parse(JSON.stringify(state));
 }
 
+function checkBreakthroughVictory(state) {
+  if (state.gameMode !== 'breakthrough' || state.phase !== 'playing') return;
+  const order = [state.activeTeam, getOtherTeam(state.activeTeam)];
+  for (const team of order) {
+    const other = getOtherTeam(team);
+    const myAlive = state.units.filter(
+      (u) => u.team === team && u.alive && u.deployed !== false && u.x >= 0
+    );
+    const enemyAlive = state.units.filter(
+      (u) => u.team === other && u.alive && u.deployed !== false && u.x >= 0
+    );
+    const targetZone = state.objectivesState?.targetZones?.[team] || state.map.deployZones?.[other];
+    if (
+      myAlive.length > 0 &&
+      myAlive.length >= enemyAlive.length &&
+      myAlive.every((u) => isTileInZone(u.x, u.y, targetZone))
+    ) {
+      state.phase = 'victory';
+      state.winner = team;
+      const tName = team === 'red' ? 'Piros' : 'Kék';
+      state.log.push(
+        `Győzelem! A ${tName} csapat teljes élő osztaga (${myAlive.length} fő) bejutott az ellenfél felállási zónájába!`
+      );
+      return;
+    }
+  }
+}
+
 function checkVictory(state) {
   if (state.phase === 'victory') return;
   const redAlive = state.units.some((u) => u.team === 'red' && u.alive);
@@ -245,6 +316,7 @@ function checkVictory(state) {
     state.winner = 'red';
     state.log.push('Győzelem! A Piros csapat kiiktatta az összes ellenfelet!');
   }
+  checkBreakthroughVictory(state);
 }
 
 function revealAdjacentStealth(state, movedUnit, events) {
@@ -328,18 +400,8 @@ function checkObjectiveVictoryAfterStep(state, unit) {
       state.winner = unit.team;
       state.log.push(`Győzelem! ${unit.name} eljuttatta az ellenfél zászlaját a leadási pontra!`);
     }
-  } else if (state.gameMode === 'breakthrough' && state.objectivesState?.goals) {
-    const onGoal = state.objectivesState.goals.some((g) => g.x === unit.x && g.y === unit.y);
-    if (onGoal) {
-      const hasGroundAlly = state.units.some(
-        (u) => u.team === unit.team && u.alive && !u.canFly
-      );
-      if (!unit.canFly || !hasGroundAlly) {
-        state.phase = 'victory';
-        state.winner = unit.team;
-        state.log.push(`Győzelem! ${unit.name} átjutott a központi szentélybe!`);
-      }
-    }
+  } else if (state.gameMode === 'breakthrough') {
+    checkBreakthroughVictory(state);
   }
 }
 
@@ -425,7 +487,7 @@ export function applyAction(prevState, action, rng = Math.random) {
       const nextMapId = action.mapId || state.map.id;
       const nextModeId = GAME_MODES[action.modeId] ? action.modeId : state.gameMode;
       const newMap = buildMapGrid(nextMapId);
-      const objSetup = buildObjectivesForMode(newMap, nextModeId);
+      const objSetup = buildObjectivesForMode(newMap, nextModeId, rng);
       state.map = newMap;
       state.gameMode = nextModeId;
       state.traps = objSetup.traps;
@@ -934,7 +996,7 @@ export function createTeamSetupState(config = {}, team = 'red') {
 /**
  * Merge Red and Blue deployed squads from parallel online setup into Turn 1 battle state.
  */
-export function createBattleStateFromSetups(config = {}, redUnits = [], blueUnits = []) {
+export function createBattleStateFromSetups(config = {}, redUnits = [], blueUnits = [], rng = Math.random) {
   if (!Array.isArray(redUnits) || redUnits.length === 0 || !Array.isArray(blueUnits) || blueUnits.length === 0) {
     throw new Error('Mindkét csapatnak legalább 1 harcost kell állítania.');
   }
@@ -947,7 +1009,7 @@ export function createBattleStateFromSetups(config = {}, redUnits = [], blueUnit
   const modeId = GAME_MODES[config.modeId] ? config.modeId : 'elimination';
   const allowOpportunityFire = config.allowOpportunityFire ?? true;
   const startingBudget = config.startingBudget ?? STARTING_BUDGET;
-  const objSetup = buildObjectivesForMode(map, modeId);
+  const objSetup = buildObjectivesForMode(map, modeId, rng);
 
   const seenIds = new Set();
   const sanitizeUnit = (raw, team) => {

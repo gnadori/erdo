@@ -83,7 +83,8 @@ export const CLASSES = {
     flyAp: 11,
     canSneak: false,
     detectsStealth: true,
-    trapDetectRange: 5,
+    trapDetectRange: 4,
+    stealthDetectRange: 4,
     weapon: {
       id: 'cornel_rifle',
       name: 'Som puska',
