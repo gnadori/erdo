@@ -9,6 +9,15 @@ export const ANIMAL_SOUND_FILES = {
   roka: 'assets/sounds/Roka.m4a',
 };
 
+export const SFX_SOUND_FILES = {
+  acorn_pistol: 'assets/sounds/Makk.m4a',
+  cornel_rifle: 'assets/sounds/Som.m4a',
+  blueberry_pistol: 'assets/sounds/Agonya.m4a',
+  puffball: 'assets/sounds/Poffeteg.m4a',
+  melee: 'assets/sounds/Kozelharc.m4a',
+  ko: 'assets/sounds/Halal.m4a',
+};
+
 const MUTE_KEY = 'erdo_osztag_muted';
 
 function trimAndNormalizeBuffer(ctx, buffer) {
@@ -102,7 +111,10 @@ export class SoundManager {
   }
 
   async preloadAnimals() {
-    const entries = Object.entries(ANIMAL_SOUND_FILES);
+    const entries = [
+      ...Object.entries(ANIMAL_SOUND_FILES),
+      ...Object.entries(SFX_SOUND_FILES).map(([key, url]) => [`sfx:${key}`, url]),
+    ];
     await Promise.all(
       entries.map(async ([key, url]) => {
         try {
@@ -148,19 +160,19 @@ export class SoundManager {
     }
   }
 
-  playAnimalVoice(templateId, opts = {}) {
-    if (this.muted || !templateId) return;
+  playRecordedBuffer(cacheKey, opts = {}) {
+    if (this.muted || !cacheKey) return false;
     this.unlock();
-    if (!this.ctx) return;
+    if (!this.ctx) return false;
 
     const nowMs = performance.now();
     const cooldown = opts.cooldownMs ?? 180;
-    const prev = this.lastPlayedAt.get(templateId) ?? 0;
-    if (nowMs - prev < cooldown) return;
-    this.lastPlayedAt.set(templateId, nowMs);
+    const prev = this.lastPlayedAt.get(cacheKey) ?? 0;
+    if (nowMs - prev < cooldown) return true;
+    this.lastPlayedAt.set(cacheKey, nowMs);
 
-    const buf = this.decodedBuffers.get(templateId);
-    if (!buf) return;
+    const buf = this.decodedBuffers.get(cacheKey);
+    if (!buf) return false;
 
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
@@ -174,6 +186,20 @@ export class SoundManager {
 
     const delaySec = Math.max(0, (opts.delayMs ?? 0) / 1000);
     src.start(this.ctx.currentTime + delaySec);
+    return true;
+  }
+
+  playAnimalVoice(templateId, opts = {}) {
+    return this.playRecordedBuffer(templateId, opts);
+  }
+
+  playRecordedSfx(sfxKey, delayMs = 0, opts = {}) {
+    return this.playRecordedBuffer(`sfx:${sfxKey}`, {
+      cooldownMs: 60,
+      volume: 0.9,
+      delayMs,
+      ...opts,
+    });
   }
 
   playTone(freqStart, freqEnd, durationSec, type = 'triangle', volume = 0.16, delaySec = 0) {
@@ -227,6 +253,19 @@ export class SoundManager {
     if (this.muted) return;
     this.unlock();
     if (!this.ctx) return;
+
+    if (kind === 'puffball_launch' && this.decodedBuffers.has('sfx:puffball')) {
+      this.playRecordedSfx('puffball', delayMs);
+      return;
+    }
+    if (kind === 'puffball_boom' && this.decodedBuffers.has('sfx:puffball')) {
+      return;
+    }
+    if (this.decodedBuffers.has(`sfx:${kind}`)) {
+      this.playRecordedSfx(kind, delayMs);
+      return;
+    }
+
     const d = Math.max(0, delayMs / 1000);
 
     switch (kind) {
