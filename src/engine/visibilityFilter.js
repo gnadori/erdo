@@ -95,6 +95,7 @@ export function filterEventsForViewer(prevState, nextState, events, viewTeam) {
 
       case 'trap_triggered':
       case 'trap_destroyed':
+      case 'trap_disarmed':
       case 'stealth_revealed':
       case 'damage':
       case 'kill':
@@ -158,7 +159,10 @@ export function filterLogForViewer(state, viewTeam, isOnline) {
 
   return log.filter((line) => {
     if (typeof line !== 'string') return false;
-    const isSensitive = line.includes('csapdát állított') || line.includes('osonni kezdett');
+    const isSensitive =
+      line.includes('csapdát állított') ||
+      line.includes('osonni kezdett') ||
+      line.includes('átvizsgálta a mezőt');
     if (!isSensitive) return true;
     const startsWithEnemy = enemyNames.some((name) => line.startsWith(name));
     return !startsWithEnemy;

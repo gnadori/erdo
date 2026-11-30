@@ -19,13 +19,14 @@ const MODE_HINTS = {
   aimed: 'Célzott lövés mód: magasabb pontosság több AP-ért.',
   melee: 'Közelharc mód: kattints egy szomszédos ellenséges egységre.',
   place_trap: 'Csapda lerakás mód: kattints a saját vagy szomszédos (nem vizes/sziklás) mezőre.',
+  disarm_trap: 'Csapda semlegesítés mód: kattints egy saját vagy szomszédos mezőre (10 AP) — a felderített csapdák kéken villognak, de ismeretlen mező is átvizsgálható.',
 };
 
 const CLASS_SUMMARIES = {
   tank: '40 AP · 120 HP · Páncél 12/7/2<br/>Pöffeteg vető (2×2 AoE, 1/3) + Közelharc',
   scout: '55 AP · 75 HP · Látótáv 10<br/>Futás (-40% AP) · Makk pisztoly (5, ∞)',
   sniper: '45 AP · 70 HP · Repül · Lát osonót/csapdát (4)<br/>Som puska (1, ∞)',
-  trapper: '50 AP · 85 HP · Osonás · 3 Csapda<br/>Áfonya pisztoly (3, ∞) + Közelharc',
+  trapper: '50 AP · 85 HP · Osonás · 3 Csapda · Semlegesítés<br/>Áfonya pisztoly (3, ∞) + Közelharc',
 };
 
 export class TacticalUI {
@@ -821,6 +822,17 @@ export class TacticalUI {
         active: actionMode === 'place_trap',
         disabled: isLocked || u.trapsRemaining <= 0 || u.ap < u.trapAp,
         onClick: () => this.handlers.onSetMode('place_trap'),
+      });
+    }
+
+    if (u.canDisarmTrap) {
+      buttons.push({
+        id: 'disarm_trap',
+        label: 'Semlegesítés [G]',
+        ap: `${u.disarmTrapAp}`,
+        active: actionMode === 'disarm_trap',
+        disabled: isLocked || u.ap < u.disarmTrapAp,
+        onClick: () => this.handlers.onSetMode('disarm_trap'),
       });
     }
 

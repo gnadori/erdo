@@ -122,6 +122,8 @@ export const CLASSES = {
     trapAp: 15,
     trapDmg: 28,
     trapApLoss: 15,
+    canDisarmTrap: true,
+    disarmTrapAp: 10,
     weapon: {
       id: 'blueberry_pistol',
       name: 'Áfonya pisztoly',

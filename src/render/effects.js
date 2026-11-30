@@ -137,6 +137,15 @@ export class EffectsManager {
           elapsed: -timeOffset,
           duration: 950,
         });
+      } else if (ev.type === 'trap_disarmed') {
+        this.popups.push({
+          x: ev.x,
+          y: ev.y,
+          text: ev.found ? 'SEMLEGESÍTVE!' : 'TISZTA',
+          color: ev.found ? '#69e0a6' : '#d8e2cc',
+          elapsed: -timeOffset,
+          duration: ev.found ? 950 : 750,
+        });
       } else if (ev.type === 'flag_pickup') {
         this.popups.push({
           x: ev.x,

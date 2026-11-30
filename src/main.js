@@ -10,7 +10,7 @@ import {
   createInitialState,
   createTeamSetupState,
 } from './engine/state.js';
-import { attackSide, chebyshevDist, dirFromDelta, getOtherTeam, getUnitAt, inBounds, tileKey, turnCost } from './engine/types.js';
+import { attackSide, chebyshevDist, dirFromDelta, getOtherTeam, getTrapAt, getUnitAt, inBounds, tileKey, turnCost } from './engine/types.js';
 import { filterEventsForViewer } from './engine/visibilityFilter.js';
 import {
   clearHotseatSave,
@@ -832,6 +832,14 @@ function handleTileLeftClick(gx, gy) {
       actionMode = 'move';
       refreshUI();
     }
+    return;
+  }
+
+  if (actionMode === 'disarm_trap') {
+    if (dispatch({ type: 'DISARM_TRAP', unitId: sel.id, x: gx, y: gy })) {
+      actionMode = 'move';
+      refreshUI();
+    }
   }
 }
 
@@ -945,6 +953,18 @@ function updateTooltip(visibility, reachable = null) {
       }
     } else {
       html += `<div class="tt-warn">${calc.reason}</div>`;
+    }
+  } else if (myTurn && sel && sel.alive && actionMode === 'disarm_trap') {
+    if (chebyshevDist(sel, { x: gx, y: gy }) <= 1 && terrain.trappable) {
+      const trap = getTrapAt(state, gx, gy);
+      if (trap && trap.team === sel.team) {
+        html += `<div class="tt-warn">Saját csapda — nem semlegesíthető.</div>`;
+      } else {
+        const knownTrap = trap && visibility?.visibleTrapIds.has(trap.id);
+        html += `<div style="margin-top:3px;color:#1f6d2e"><b>${knownTrap ? 'Ismert csapda semlegesítése' : 'Mező átvizsgálása / csapda semlegesítése'} (${sel.disarmTrapAp} AP)</b></div>`;
+      }
+    } else {
+      html += `<div class="tt-warn">Csak saját vagy szomszédos csapdázható mező választható.</div>`;
     }
   } else if (myTurn && sel && sel.alive && actionMode === 'rotate') {
     const dir = dirFromDelta(gx - sel.x, gy - sel.y);
@@ -1217,6 +1237,9 @@ window.addEventListener('keydown', (e) => {
   } else if (k === 't' && sel && sel.maxTraps > 0 && sel.trapsRemaining > 0 && sel.ap >= sel.trapAp) {
     actionMode = 'place_trap';
     refreshUI();
+  } else if (k === 'g' && sel && sel.canDisarmTrap && sel.ap >= sel.disarmTrapAp) {
+    actionMode = 'disarm_trap';
+    refreshUI();
   } else if (e.key === 'Enter') {
     e.preventDefault();
     actionMode = 'move';
@@ -1484,6 +1507,29 @@ function renderFrame(dtMs) {
         if (TERRAIN[tiles[ty][tx]].trappable) {
           drawTileHighlight(ctx, tx, ty, cam, 'rgba(240, 192, 68, 0.25)', '#ffd452', 1.8);
         }
+      }
+    }
+  }
+
+  if (myTurn && sel && sel.alive && actionMode === 'disarm_trap') {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const tx = sel.x + dx;
+        const ty = sel.y + dy;
+        if (!inBounds(tx, ty, width, height)) continue;
+        if (!TERRAIN[tiles[ty][tx]].trappable) continue;
+        const trap = getTrapAt(state, tx, ty);
+        if (trap && trap.team === sel.team) continue;
+        const known = trap && visibility.visibleTrapIds.has(trap.id);
+        drawTileHighlight(
+          ctx,
+          tx,
+          ty,
+          cam,
+          known ? 'rgba(82, 224, 192, 0.42)' : 'rgba(82, 224, 192, 0.16)',
+          known ? '#66ffe0' : 'rgba(102, 255, 224, 0.55)',
+          known ? 2.2 : 1.6
+        );
       }
     }
   }

@@ -312,6 +312,10 @@ export class SoundManager {
       case 'trap_destroyed':
         this.playNoise(0.15, 700, 'bandpass', 0.18, d);
         break;
+      case 'trap_disarmed':
+        this.playTone(540, 360, 0.06, 'triangle', 0.14, d);
+        this.playTone(720, 560, 0.08, 'triangle', 0.14, d + 0.07);
+        break;
       case 'sneak_on':
         this.playNoise(0.18, 520, 'lowpass', 0.09, d);
         break;
@@ -371,6 +375,8 @@ export class SoundManager {
         this.playSfx('trap_triggered', timeOffset);
       } else if (ev.type === 'trap_destroyed') {
         this.playSfx('trap_destroyed', timeOffset);
+      } else if (ev.type === 'trap_disarmed') {
+        this.playSfx(ev.found ? 'trap_disarmed' : 'trap_placed', timeOffset);
       } else if (ev.type === 'sneak_on') {
         this.playSfx('sneak_on', timeOffset);
       } else if (ev.type === 'sprint_on') {

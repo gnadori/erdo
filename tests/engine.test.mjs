@@ -1003,3 +1003,65 @@ test('localSave & playerId persistence: empty shop skipped, active match saved/l
   clearHotseatSave(mockStorage);
   assert.equal(loadHotseatSave(mockStorage), null);
 });
+
+test('trapper can disarm enemy and neutral traps (10 AP, range <= 1) without breaking stealth, cannot disarm own traps', () => {
+  let state = makeFlatState();
+  for (const u of state.units) {
+    if (u.team === 'blue') u.ammo = 0;
+  }
+
+  const mokus = getUnit(state, 'mokus');
+  mokus.x = 2;
+  mokus.y = 2;
+  const sun = getUnit(state, 'sun');
+  sun.x = 5;
+  sun.y = 5;
+  sun.ap = 50;
+
+  // Place own trap at (4,5), add neutral trap at (6,5) and enemy trap at (5,6) and distant trap at (8,8)
+  state = applyAction(state, { type: 'PLACE_TRAP', unitId: 'sun', x: 4, y: 5 }).state; // 35 AP left
+  state.traps.push({ id: 't_neutral', team: 'neutral', ownerId: null, x: 6, y: 5, dmg: 24, apLoss: 15 });
+  state.traps.push({ id: 't_enemy', team: 'blue', ownerId: 'roka', x: 5, y: 6 });
+  state.traps.push({ id: 't_far', team: 'blue', ownerId: 'roka', x: 8, y: 8 });
+
+  // Enter stealth (4 AP -> 31 AP)
+  state = applyAction(state, { type: 'TOGGLE_SNEAK', unitId: 'sun' }).state;
+  assert.equal(getUnit(state, 'sun').ap, 31);
+  assert.equal(getUnit(state, 'sun').isSneaking, true);
+
+  // Non-trapper cannot disarm
+  assert.ok(applyAction(state, { type: 'DISARM_TRAP', unitId: 'mokus', x: 2, y: 3 }).error);
+
+  // Cannot disarm own trap without losing AP
+  const ownErr = applyAction(state, { type: 'DISARM_TRAP', unitId: 'sun', x: 4, y: 5 });
+  assert.ok(ownErr.error);
+  assert.equal(getUnit(state, 'sun').ap, 31);
+
+  // Cannot disarm beyond range 1 without losing AP
+  const farErr = applyAction(state, { type: 'DISARM_TRAP', unitId: 'sun', x: 8, y: 8 });
+  assert.ok(farErr.error);
+  assert.equal(getUnit(state, 'sun').ap, 31);
+
+  // Disarm adjacent neutral trap (10 AP, stealth preserved!)
+  const neutralRes = applyAction(state, { type: 'DISARM_TRAP', unitId: 'sun', x: 6, y: 5 });
+  assert.equal(neutralRes.error, undefined);
+  assert.equal(getUnit(neutralRes.state, 'sun').ap, 21);
+  assert.equal(getUnit(neutralRes.state, 'sun').isSneaking, true);
+  assert.equal(neutralRes.state.traps.some((t) => t.id === 't_neutral'), false);
+  assert.ok(neutralRes.events.some((e) => e.type === 'trap_disarmed' && e.found === true));
+
+  // Disarm adjacent enemy trap (10 AP)
+  const enemyRes = applyAction(neutralRes.state, { type: 'DISARM_TRAP', unitId: 'sun', x: 5, y: 6 });
+  assert.equal(getUnit(enemyRes.state, 'sun').ap, 11);
+  assert.equal(enemyRes.state.traps.some((t) => t.id === 't_enemy'), false);
+  assert.ok(enemyRes.events.some((e) => e.type === 'trap_disarmed' && e.found === true));
+
+  // Sweep empty trappable tile (10 AP, found: false)
+  const emptyRes = applyAction(enemyRes.state, { type: 'DISARM_TRAP', unitId: 'sun', x: 6, y: 6 });
+  assert.equal(getUnit(emptyRes.state, 'sun').ap, 1);
+  assert.ok(emptyRes.events.some((e) => e.type === 'trap_disarmed' && e.found === false));
+
+  // Blue viewer log filters out enemy empty sweep line
+  const blueLog = filterLogForViewer(emptyRes.state, 'blue', true);
+  assert.equal(blueLog.some((l) => l.includes('átvizsgálta a mezőt')), false);
+});

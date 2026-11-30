@@ -164,6 +164,8 @@ function buildUnitFromTemplate(entry, overrides = {}) {
     trapAp: cls.trapAp ?? 0,
     trapDmg: cls.trapDmg ?? 0,
     trapApLoss: cls.trapApLoss ?? 0,
+    canDisarmTrap: !!cls.canDisarmTrap,
+    disarmTrapAp: cls.disarmTrapAp ?? 0,
     weapon: { ...cls.weapon },
     ammo: cls.weapon.magSize,
     reserveAmmo: cls.weapon.startReserve,
@@ -959,6 +961,73 @@ export function applyAction(prevState, action, rng = Math.random) {
     state.traps.push(trap);
     events.push({ type: 'trap_placed', trapId: trap.id, unitId: unit.id, x: tx, y: ty });
     state.log.push(`${unit.name} csapdát állított (${tx},${ty}).`);
+
+    if (unit.alive) {
+      const beforeOpp = events.length;
+      resolveOpportunityFire(state, unit, events, rng);
+      state.stats.opportunityShots += events
+        .slice(beforeOpp)
+        .filter((e) => e.type === 'opportunity_trigger').length;
+    }
+    checkVictory(state);
+    return { state, events };
+  }
+
+  if (action.type === 'DISARM_TRAP') {
+    if (!unit.canDisarmTrap) {
+      return { state: prevState, events: [], error: 'Ez az egység nem tud csapdát semlegesíteni.' };
+    }
+    if (unit.ap < unit.disarmTrapAp) {
+      return {
+        state: prevState,
+        events: [],
+        error: `Nincs elég AP a semlegesítéshez (kell: ${unit.disarmTrapAp}).`,
+      };
+    }
+    const tx = action.x;
+    const ty = action.y;
+    if (!inBounds(tx, ty, state.map.width, state.map.height)) {
+      return { state: prevState, events: [], error: 'Pályán kívüli mező.' };
+    }
+    if (chebyshevDist(unit, { x: tx, y: ty }) > 1) {
+      return {
+        state: prevState,
+        events: [],
+        error: 'Csak saját vagy szomszédos mezőn semlegesíthetsz csapdát.',
+      };
+    }
+    const terrain = TERRAIN[state.map.tiles[ty][tx]];
+    if (!terrain.trappable) {
+      return { state: prevState, events: [], error: 'Ezen a terepen nem lehet csapda.' };
+    }
+    const trap = getTrapAt(state, tx, ty);
+    if (trap && trap.team === unit.team) {
+      return { state: prevState, events: [], error: 'Saját csapdát nem semlegesíthetsz.' };
+    }
+
+    unit.ap -= unit.disarmTrapAp;
+    if (trap) {
+      state.traps = state.traps.filter((t) => t.id !== trap.id);
+      events.push({
+        type: 'trap_disarmed',
+        trapId: trap.id,
+        unitId: unit.id,
+        x: tx,
+        y: ty,
+        found: true,
+      });
+      state.log.push(`${unit.name} semlegesített egy csapdát (${tx},${ty}).`);
+    } else {
+      events.push({
+        type: 'trap_disarmed',
+        trapId: null,
+        unitId: unit.id,
+        x: tx,
+        y: ty,
+        found: false,
+      });
+      state.log.push(`${unit.name} átvizsgálta a mezőt (${tx},${ty}) — nem volt csapda.`);
+    }
 
     if (unit.alive) {
       const beforeOpp = events.length;
