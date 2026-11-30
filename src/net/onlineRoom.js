@@ -21,15 +21,19 @@ async function ensureFirebase() {
   return fbPromise;
 }
 
-export function getOrCreatePlayerId() {
+export function getOrCreatePlayerId(storage = null) {
   try {
-    let pid = sessionStorage.getItem(PLAYER_ID_KEY);
+    const store = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+    if (!store) {
+      return `p_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
+    }
+    let pid = store.getItem(PLAYER_ID_KEY);
     if (!pid) {
       pid =
         typeof crypto !== 'undefined' && crypto.randomUUID
           ? crypto.randomUUID()
           : `p_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
-      sessionStorage.setItem(PLAYER_ID_KEY, pid);
+      store.setItem(PLAYER_ID_KEY, pid);
     }
     return pid;
   } catch {
@@ -88,7 +92,7 @@ export class OnlineRoomClient {
 
   getSavedSession() {
     try {
-      const raw = sessionStorage.getItem(SESSION_KEY);
+      const raw = localStorage.getItem(SESSION_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (parsed?.roomCode && parsed?.team) return parsed;
@@ -100,9 +104,9 @@ export class OnlineRoomClient {
 
   saveSession(roomCode, team) {
     try {
-      sessionStorage.setItem(
+      localStorage.setItem(
         SESSION_KEY,
-        JSON.stringify({ roomCode, team, playerId: this.playerId })
+        JSON.stringify({ roomCode, team, playerId: this.playerId, updatedAt: Date.now() })
       );
     } catch {
       // Ignore storage errors
@@ -111,7 +115,7 @@ export class OnlineRoomClient {
 
   clearSavedSession() {
     try {
-      sessionStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(SESSION_KEY);
     } catch {
       // Ignore storage errors
     }

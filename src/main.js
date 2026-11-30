@@ -12,6 +12,12 @@ import {
 } from './engine/state.js';
 import { attackSide, chebyshevDist, dirFromDelta, getOtherTeam, getUnitAt, inBounds, tileKey, turnCost } from './engine/types.js';
 import { filterEventsForViewer } from './engine/visibilityFilter.js';
+import {
+  clearHotseatSave,
+  describeHotseatSave,
+  loadHotseatSave,
+  saveHotseatState,
+} from './net/localSave.js';
 import { OnlineRoomClient } from './net/onlineRoom.js';
 import { SoundManager } from './render/audio.js';
 import { EffectsManager } from './render/effects.js';
@@ -198,7 +204,39 @@ const ui = new TacticalUI({
   onFinishDeploy() {
     dispatch({ type: 'FINISH_DEPLOY' });
   },
+  async onResumeHotseat() {
+    const saved = loadHotseatSave();
+    if (!saved) {
+      ui.showToast('Nem található mentett helyi meccs.');
+      return;
+    }
+    if (session.mode === 'online') {
+      await onlineClient.leaveRoom();
+    }
+    session.mode = 'hotseat';
+    session.localTeam = null;
+    session.roomCode = null;
+    session.roomStatus = null;
+    session.opponentOnline = false;
+    session.setupSubmitted = false;
+    session.isSyncing = false;
+    session.lastAppliedSeq = 0;
+    session.launchingBattle = false;
+    localSelectedUnitId = null;
+    state = saved.state;
+    actionMode = 'move';
+    ui.hideLobby();
+    ui.hideWaitingRoom();
+    if (state.phase === 'deploy') {
+      centerOnDeployZone(state.activeTeam);
+    } else if (state.phase === 'playing') {
+      centerOnUnit(state.selectedUnitId);
+    }
+    refreshUI();
+    ui.showToast('Mentett helyi meccs betöltve!');
+  },
   async onPlayHotseat() {
+    clearHotseatSave();
     if (session.mode === 'online') {
       await onlineClient.leaveRoom();
     }
@@ -217,6 +255,14 @@ const ui = new TacticalUI({
     ui.hideLobby();
     ui.hideWaitingRoom();
     refreshUI();
+  },
+  async onResumeRoom() {
+    const saved = onlineClient.getSavedSession();
+    if (!saved?.roomCode) {
+      ui.showToast('Nem található mentett online szoba.');
+      return;
+    }
+    await joinOnlineRoom(saved.roomCode);
   },
   async onCreateRoom() {
     ui.setLobbyBusy(true);
@@ -238,22 +284,7 @@ const ui = new TacticalUI({
     }
   },
   async onJoinRoom(rawCode) {
-    ui.setLobbyBusy(true);
-    try {
-      const res = await onlineClient.joinRoom(rawCode);
-      session.mode = 'online';
-      session.localTeam = res.team;
-      session.roomCode = res.roomCode;
-      session.setupSubmitted = false;
-      session.isSyncing = false;
-      session.lastAppliedSeq = 0;
-      session.launchingBattle = false;
-      localSelectedUnitId = null;
-      ui.hideLobby();
-      ui.showToast(`Csatlakoztál a(z) ${res.roomCode} szobához!`);
-    } catch (err) {
-      ui.setLobbyBusy(false, err.message);
-    }
+    await joinOnlineRoom(rawCode);
   },
   async onLeaveRoom() {
     await leaveOnlineToLobby();
@@ -309,6 +340,36 @@ const ui = new TacticalUI({
   },
 });
 
+function getLobbyResumeInfo() {
+  const savedHotseat = loadHotseatSave();
+  const savedOnline = onlineClient.getSavedSession();
+  return {
+    hotseatLabel: savedHotseat ? describeHotseatSave(savedHotseat) : null,
+    online: savedOnline || null,
+  };
+}
+
+async function joinOnlineRoom(rawCode) {
+  ui.setLobbyBusy(true);
+  try {
+    const res = await onlineClient.joinRoom(rawCode);
+    session.mode = 'online';
+    session.localTeam = res.team;
+    session.roomCode = res.roomCode;
+    session.setupSubmitted = false;
+    session.isSyncing = false;
+    session.lastAppliedSeq = 0;
+    session.launchingBattle = false;
+    localSelectedUnitId = null;
+    ui.hideLobby();
+    ui.showToast(`Csatlakoztál a(z) ${res.roomCode} szobához!`);
+    return res;
+  } catch (err) {
+    ui.setLobbyBusy(false, err.message);
+    return null;
+  }
+}
+
 async function leaveOnlineToLobby() {
   if (session.mode === 'online') {
     await onlineClient.leaveRoom();
@@ -325,7 +386,7 @@ async function leaveOnlineToLobby() {
   localSelectedUnitId = null;
   actionMode = 'move';
   state = createInitialState('tolgyes');
-  ui.showLobby();
+  ui.showLobby('', '', getLobbyResumeInfo());
   refreshUI();
 }
 
@@ -631,6 +692,9 @@ function dispatch(action) {
   }
 
   // Hot-Seat dispatch
+  if (action.type === 'RESTART') {
+    clearHotseatSave();
+  }
   const res = applyAction(state, action);
   if (res.error) {
     ui.showToast(res.error);
@@ -651,6 +715,11 @@ function dispatch(action) {
       state.selectedUnitId = nextAlive ? nextAlive.id : null;
       actionMode = 'move';
     }
+  }
+  if (state.phase === 'victory') {
+    clearHotseatSave();
+  } else {
+    saveHotseatState(state);
   }
   refreshUI();
   return true;
@@ -1531,12 +1600,13 @@ async function init() {
   const urlParams = new URLSearchParams(window.location.search);
   const urlRoom = (urlParams.get('room') || '').trim().toUpperCase();
   const saved = onlineClient.getSavedSession();
+  const resumeInfo = getLobbyResumeInfo();
 
-  if (saved && (!urlRoom || saved.roomCode === urlRoom)) {
+  if (urlRoom && saved && saved.roomCode === urlRoom) {
     session.mode = 'online';
     session.localTeam = saved.team;
     session.roomCode = saved.roomCode;
-    ui.showLobby(saved.roomCode);
+    ui.showLobby(saved.roomCode, '', resumeInfo);
     ui.setLobbyBusy(true);
     try {
       const res = await onlineClient.joinRoom(saved.roomCode);
@@ -1549,10 +1619,10 @@ async function init() {
       session.mode = 'lobby';
       session.localTeam = null;
       session.roomCode = null;
-      ui.showLobby(urlRoom, err.message);
+      ui.showLobby(urlRoom, err.message, getLobbyResumeInfo());
     }
   } else {
-    ui.showLobby(urlRoom);
+    ui.showLobby(urlRoom, '', resumeInfo);
   }
 
   refreshUI();

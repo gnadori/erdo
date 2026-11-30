@@ -10,6 +10,8 @@ import { computeReachableTiles } from '../src/engine/pathfinding.js';
 import { applyAction, createBattleStateFromSetups, createInitialState, createTeamSetupState } from '../src/engine/state.js';
 import { attackSide, tileKey } from '../src/engine/types.js';
 import { filterEventsForViewer, filterLogForViewer } from '../src/engine/visibilityFilter.js';
+import { clearHotseatSave, describeHotseatSave, loadHotseatSave, saveHotseatState } from '../src/net/localSave.js';
+import { getOrCreatePlayerId } from '../src/net/onlineRoom.js';
 import { gridToScreen, screenToGrid } from '../src/render/iso.js';
 
 function makeFlatState() {
@@ -890,4 +892,54 @@ test('visibilityFilter hides Fog-of-War enemy traps, stealth, and unseen moves w
   assert.equal(redLog.length, 2);
   assert.ok(redLog.some((l) => l.startsWith('Sün')));
   assert.ok(redLog.some((l) => l.startsWith('Nyest')));
+});
+
+test('localSave & playerId persistence: empty shop skipped, active match saved/loaded, victory clears', () => {
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  };
+
+  // Persistent player ID reuses same ID across calls on same storage
+  const pid1 = getOrCreatePlayerId(mockStorage);
+  const pid2 = getOrCreatePlayerId(mockStorage);
+  assert.ok(pid1);
+  assert.equal(pid1, pid2);
+
+  // Empty untouched shop is NOT saved
+  let s = createInitialState('tolgyes');
+  assert.equal(saveHotseatState(s, mockStorage), false);
+  assert.equal(loadHotseatSave(mockStorage), null);
+
+  // Buying a unit in shop saves state
+  s = applyAction(s, { type: 'BUY_UNIT', classId: 'tank' }).state;
+  assert.equal(saveHotseatState(s, mockStorage), true);
+  let loaded = loadHotseatSave(mockStorage);
+  assert.ok(loaded);
+  assert.equal(loaded.state.units.length, 1);
+  assert.equal(describeHotseatSave(loaded), 'Toborzás — Piros');
+
+  // Playing state saves & describes turn/team
+  const playing = createInitialState('tolgyes', { skipSetup: true });
+  playing.turnNumber = 3;
+  playing.activeTeam = 'blue';
+  assert.equal(saveHotseatState(playing, mockStorage), true);
+  loaded = loadHotseatSave(mockStorage);
+  assert.equal(describeHotseatSave(loaded), '3. kör — Kék');
+  assert.deepEqual(loaded.state, playing);
+
+  // Victory automatically clears saved hot-seat match
+  playing.phase = 'victory';
+  playing.winner = 'blue';
+  assert.equal(saveHotseatState(playing, mockStorage), false);
+  assert.equal(loadHotseatSave(mockStorage), null);
+
+  // Manual clear removes any existing save
+  playing.phase = 'playing';
+  saveHotseatState(playing, mockStorage);
+  assert.ok(loadHotseatSave(mockStorage));
+  clearHotseatSave(mockStorage);
+  assert.equal(loadHotseatSave(mockStorage), null);
 });

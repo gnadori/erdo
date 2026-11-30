@@ -45,7 +45,9 @@ export class TacticalUI {
     this.toast = document.getElementById('toast-banner');
 
     this.lobbyModal = document.getElementById('lobby-modal');
+    this.btnResumeHotseat = document.getElementById('btn-resume-hotseat');
     this.btnPlayHotseat = document.getElementById('btn-play-hotseat');
+    this.btnResumeRoom = document.getElementById('btn-resume-room');
     this.btnCreateRoom = document.getElementById('btn-create-room');
     this.inputRoomCode = document.getElementById('input-room-code');
     this.btnJoinRoom = document.getElementById('btn-join-room');
@@ -118,7 +120,9 @@ export class TacticalUI {
     document.getElementById('btn-help').addEventListener('click', () => this.helpModal.classList.remove('hidden'));
     document.getElementById('btn-close-help').addEventListener('click', () => this.helpModal.classList.add('hidden'));
 
+    this.btnResumeHotseat.addEventListener('click', () => handlers.onResumeHotseat?.());
     this.btnPlayHotseat.addEventListener('click', () => handlers.onPlayHotseat?.());
+    this.btnResumeRoom.addEventListener('click', () => handlers.onResumeRoom?.());
     this.btnCreateRoom.addEventListener('click', () => handlers.onCreateRoom?.());
     this.btnJoinRoom.addEventListener('click', () => handlers.onJoinRoom?.(this.inputRoomCode.value));
     this.inputRoomCode.addEventListener('keydown', (e) => {
@@ -139,7 +143,7 @@ export class TacticalUI {
     this.toastTimer = null;
   }
 
-  showLobby(prefillCode = '', errorMsg = '') {
+  showLobby(prefillCode = '', errorMsg = '', resumeInfo = {}) {
     this.roomModal.classList.add('hidden');
     this.shopModal.classList.add('hidden');
     this.handoffCurtain.classList.add('hidden');
@@ -147,6 +151,19 @@ export class TacticalUI {
     this.setupWaitBanner.classList.add('hidden');
     if (prefillCode) {
       this.inputRoomCode.value = String(prefillCode).toUpperCase();
+    }
+    if (resumeInfo.hotseatLabel) {
+      this.btnResumeHotseat.textContent = `Folytatás: ${resumeInfo.hotseatLabel}`;
+      this.btnResumeHotseat.classList.remove('hidden');
+    } else {
+      this.btnResumeHotseat.classList.add('hidden');
+    }
+    if (resumeInfo.online?.roomCode) {
+      const teamName = resumeInfo.online.team === 'red' ? 'Piros' : 'Kék';
+      this.btnResumeRoom.textContent = `Folytatás: ${resumeInfo.online.roomCode} (${teamName})`;
+      this.btnResumeRoom.classList.remove('hidden');
+    } else {
+      this.btnResumeRoom.classList.add('hidden');
     }
     this.setLobbyBusy(false, errorMsg);
     this.lobbyModal.classList.remove('hidden');
@@ -157,7 +174,9 @@ export class TacticalUI {
   }
 
   setLobbyBusy(busy, errorMsg = '') {
+    this.btnResumeHotseat.disabled = busy;
     this.btnPlayHotseat.disabled = busy;
+    this.btnResumeRoom.disabled = busy;
     this.btnCreateRoom.disabled = busy;
     this.btnJoinRoom.disabled = busy;
     this.inputRoomCode.disabled = busy;
