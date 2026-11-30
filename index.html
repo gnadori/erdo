@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Erdő Osztag — Izometrikus Taktikai Játék</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="top-bar">
+      <div class="brand-cluster">
+        <div class="title-badge">ERDŐ OSZTAG</div>
+        <div id="turn-pill" class="turn-pill">1. kör</div>
+        <div id="team-banner" class="team-banner red">Piros csapat</div>
+        <div id="objective-pill" class="turn-pill objective-pill">Kiiktatás</div>
+        <button id="room-pill" class="turn-pill room-pill hidden" title="Kattints a meghívó link másolásához"></button>
+        <div id="presence-pill" class="turn-pill presence-pill hidden"></div>
+      </div>
+
+      <div id="roster-strip" class="roster-strip"></div>
+
+      <div class="top-actions">
+        <button id="btn-mute" class="btn-small" title="Hangok ki-/bekapcsolása">🔊 Hang</button>
+        <button id="btn-center" class="btn-small" title="Kamerát az aktív egységre igazítja [Space]">Középre</button>
+        <button id="btn-help" class="btn-small" title="Szabályok és irányítás">? Szabályok</button>
+        <button id="btn-lobby" class="btn-small" title="Vissza a főmenübe (Hot-Seat / Online)">Menü</button>
+        <button id="btn-restart" class="btn-small danger" title="Új meccs indítása">Új meccs</button>
+      </div>
+    </header>
+
+    <main class="stage-wrap">
+      <canvas id="game-canvas"></canvas>
+      <div id="hover-tooltip" class="hover-tooltip hidden"></div>
+      <div id="toast-banner" class="toast-banner hidden"></div>
+      <div id="setup-wait-banner" class="setup-wait-banner hidden"></div>
+    </main>
+
+    <footer class="bottom-deck">
+      <section id="unit-panel" class="unit-panel"></section>
+      <section id="action-panel" class="action-panel"></section>
+      <section class="log-panel">
+        <div class="log-header">Harci napló</div>
+        <div id="combat-log" class="combat-log"></div>
+      </section>
+    </footer>
+  </div>
+
+  <!-- Főmenü / Játékmód választó (Lobby) ablak -->
+  <div id="lobby-modal" class="modal-backdrop">
+    <div class="modal-card lobby-card">
+      <div class="title-badge" style="display:inline-block;margin-bottom:8px">ERDŐ OSZTAG</div>
+      <h2>Válassz játékmódot</h2>
+      <p class="shop-subtitle" style="margin-top:4px">
+        Körökre osztott erdei taktikai csata — játssz egy gépen ketten, vagy hívj meg egy barátot online!
+      </p>
+
+      <div class="lobby-grid">
+        <div class="lobby-option">
+          <h3>Helyi játék (Hot-Seat)</h3>
+          <p>Egy gépen, felváltva irányítjátok a Piros és Kék csapatot körváltási takaróképernyővel.</p>
+          <button id="btn-play-hotseat" class="btn-primary">Helyi csata indítása</button>
+        </div>
+
+        <div class="lobby-option">
+          <h3>Online 2 fős játék</h3>
+          <p>Hozz létre egy szobát és küldd el a meghívó linket, vagy csatlakozz a kapott kóddal.</p>
+          <button id="btn-create-room" class="btn-primary">Új szoba létrehozása (Piros)</button>
+          <div class="lobby-divider">vagy csatlakozás meglévő szobához</div>
+          <div class="join-row">
+            <input id="input-room-code" class="room-input" type="text" maxlength="6" placeholder="Szobakód pl. K7M4P" autocomplete="off" />
+            <button id="btn-join-room" class="btn-small">Csatlakozás (Kék)</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="lobby-error" class="lobby-error hidden"></div>
+    </div>
+  </div>
+
+  <!-- Online Várószoba (Room) ablak -->
+  <div id="room-modal" class="modal-backdrop hidden">
+    <div class="modal-card room-card">
+      <div class="shop-header">
+        <div>
+          <h2>Online Várószoba</h2>
+          <div class="shop-subtitle" style="margin:2px 0 0">Oszd meg a szobakódot vagy a meghívó linket a másik játékossal!</div>
+        </div>
+        <button id="btn-leave-room" class="btn-small danger">Kilépés</button>
+      </div>
+
+      <div class="room-code-bar">
+        <div>
+          <span class="config-label">Szobakód:</span>
+          <span id="room-code-display" class="room-code-badge">-----</span>
+        </div>
+        <button id="btn-copy-invite" class="btn-small">Meghívó link másolása</button>
+      </div>
+
+      <div class="room-slots">
+        <div id="room-slot-red" class="room-slot"></div>
+        <div id="room-slot-blue" class="room-slot"></div>
+      </div>
+
+      <div id="room-config-wrap" class="shop-config-wrap">
+        <div class="config-row">
+          <span class="config-label">Pálya:</span>
+          <div id="room-map-chips" class="config-chips"></div>
+        </div>
+        <div class="config-row">
+          <span class="config-label">Játékmód:</span>
+          <div id="room-mode-chips" class="config-chips"></div>
+        </div>
+        <div class="config-row">
+          <span class="config-label">Keret:</span>
+          <div id="room-budget-chips" class="config-chips"></div>
+          <span class="config-label" style="margin-left:10px">Reakciótűz:</span>
+          <div id="room-opp-chips" class="config-chips"></div>
+        </div>
+        <div id="room-config-desc" class="shop-config-desc"></div>
+      </div>
+      <div id="room-config-readonly" class="shop-config-readonly hidden"></div>
+
+      <div class="shop-footer">
+        <div id="room-guest-wait" class="shop-subtitle" style="margin:0"></div>
+        <div class="shop-footer-left">
+          <button id="btn-room-start-quick" class="btn-small hidden">Gyors meccs (4v4)</button>
+          <button id="btn-room-start-setup" class="btn-primary shop-done-btn hidden">Toborzás indítása →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Csapattoborzó (Shop) ablak -->
+  <div id="shop-modal" class="modal-backdrop hidden">
+    <div class="modal-card shop-card">
+      <div class="shop-header">
+        <div>
+          <span id="shop-team-tag" class="curtain-team-tag red">Piros csapat</span>
+          <h2 id="shop-title">Csapattoborzás</h2>
+        </div>
+        <div class="shop-budget-cluster">
+          <div id="shop-budget-pill" class="budget-pill">650 aranymakk</div>
+          <div id="shop-count-pill" class="count-pill">0 / 7 harcos</div>
+        </div>
+      </div>
+
+      <div id="shop-config-wrap" class="shop-config-wrap">
+        <div class="config-row">
+          <span class="config-label">Pálya:</span>
+          <div id="shop-map-chips" class="config-chips"></div>
+        </div>
+        <div class="config-row">
+          <span class="config-label">Játékmód:</span>
+          <div id="shop-mode-chips" class="config-chips"></div>
+        </div>
+        <div class="config-row">
+          <span class="config-label">Keret:</span>
+          <div id="shop-budget-chips" class="config-chips"></div>
+          <span class="config-label" style="margin-left:10px">Reakciótűz:</span>
+          <div id="shop-opp-chips" class="config-chips"></div>
+        </div>
+        <div id="shop-config-desc" class="shop-config-desc"></div>
+      </div>
+      <div id="shop-config-readonly" class="shop-config-readonly hidden"></div>
+
+      <p class="shop-subtitle">
+        Minden azonos típusú harcos többe kerül (<b>1× → 1,5× → 2× → 2,5×</b>). Válassz legalább 1 egységet, majd helyezd el őket a pályán!
+      </p>
+
+      <div id="shop-cards" class="shop-grid"></div>
+
+      <div class="shop-squad-wrap">
+        <div class="shop-squad-title">Felvett osztag (kattintással törölhető és visszatérítjük az árát):</div>
+        <div id="shop-squad" class="shop-squad-bar"></div>
+      </div>
+
+      <div class="shop-footer">
+        <div class="shop-footer-left">
+          <button id="btn-shop-preset" class="btn-small">Kiegyensúlyozott (1-1-1-1)</button>
+          <button id="btn-shop-quick" class="btn-small">Gyors meccs (alap 4v4)</button>
+        </div>
+        <button id="btn-shop-done" class="btn-primary shop-done-btn" disabled>Tovább a felálláshoz →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hot-seat körváltó takaróképernyő -->
+  <div id="handoff-curtain" class="modal-backdrop curtain hidden">
+    <div class="modal-card handoff-card">
+      <div id="handoff-team-tag" class="curtain-team-tag"></div>
+      <h1 id="handoff-title">Körváltás</h1>
+      <p id="handoff-desc">Add át az egeret/gépet a másik játékosnak, hogy ne lássa az elrejtett csapdákat és az erdő ködét.</p>
+      <button id="btn-start-turn" class="btn-primary">Készen állok — Tovább</button>
+    </div>
+  </div>
+
+  <!-- Győzelmi ablak -->
+  <div id="victory-modal" class="modal-backdrop hidden">
+    <div class="modal-card victory-card">
+      <div id="victory-team-tag" class="curtain-team-tag"></div>
+      <h1 id="victory-title">Győzelem!</h1>
+      <canvas id="victory-canvas" width="680" height="320" class="victory-canvas"></canvas>
+      <p id="victory-summary"></p>
+      <div id="victory-stats" class="victory-stats"></div>
+      <div class="victory-actions">
+        <button id="btn-victory-save" class="btn-small">Kép mentése (PNG)</button>
+        <button id="btn-victory-lobby" class="btn-small hidden">Kilépés a lobbiba</button>
+        <button id="btn-victory-restart" class="btn-primary">Új meccs indítása</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Szabályok és gombok ablak -->
+  <div id="help-modal" class="modal-backdrop hidden">
+    <div class="modal-card help-card">
+      <div class="help-header">
+        <h2>Erdő Osztag — Gyors útmutató</h2>
+        <button id="btn-close-help" class="btn-small">Bezárás</button>
+      </div>
+      <div class="help-grid">
+        <div>
+          <h3>Előkészület (Toborzás és Felállás)</h3>
+          <ul>
+            <li><b>Toborzás:</b> Alapértelmezett keret 650 aranymakk (450 / 650 / 850 választható), legfeljebb 7 harcosig. Az első példány egy osztályból az alapárba kerül, a második <code>1,5×</code>, a harmadik <code>2×</code> stb.</li>
+            <li><b>Felállás (Deploy):</b> A saját kijelölt zóna járható mezőire szabadon lerakhatod a harcosokat. Jobb klikkel a nézési irányuk is ingyen beállítható a csata előtt!</li>
+          </ul>
+          <h3>Irányítás</h3>
+          <ul>
+            <li><b>Tab / Shift+Tab:</b> Következő / előző élő egységre váltás.</li>
+            <li><b>Bal klikk:</b> Egység kiválasztása vagy választott akció végrehajtása.</li>
+            <li><b>Jobb klikk (bármely mezőre):</b> Gyors fordulás abba az irányba (1 AP / 45°, felálláskor 0 AP).</li>
+            <li><b>Egér húzás / Nyilak / A-D:</b> Kamera mozgatása. <b>Görgő:</b> Zoom.</li>
+            <li><b>Gyorsbillentyűk:</b> <code>1–7</code> egység, <code>M</code> mozgás, <code>R</code> fordulás, <code>Q</code> gyors lövés, <code>W</code> célzott lövés, <code>E</code> közelharc, <code>F</code> újratöltés, <code>C</code> futás/osonás, <code>O</code> őrtűz ki/be, <code>T</code> csapda, <code>Enter</code> kör vége.</li>
+          </ul>
+          <h3>Tereptípusok</h3>
+          <ul>
+            <li><b>Ösvény (6 AP):</b> Gyors haladás.</li>
+            <li><b>Fű (8 AP):</b> Alap terep.</li>
+            <li><b>Bokor (11 AP):</b> +25% fedezék, 1 mezőn túl blokkolja a látást.</li>
+            <li><b>Patak / Sár (14 AP):</b> Lassú átkelés, nincs csapda.</li>
+            <li><b>Szikla / Kidőlt fa:</b> Átjárhatatlan, +35% fedezék, átlőhető.</li>
+            <li><b>Nagy fa:</b> Átjárhatatlan, teljesen blokkolja a látást és lövést.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Játékmódok és Pályák</h3>
+          <ul>
+            <li><b>Pályák:</b> <i>Tölgyes tisztás</i>, <i>Erdei labirintus</i>, <i>Patakvölgy</i>, <i>Ősi tisztás</i>.</li>
+            <li><b>Csapatkiiktatás:</b> Az ellenfél összes egységének kiiktatása.</li>
+            <li><b>Zászlórablás:</b> Ellenséges zászló megszerzése és eljuttatása a bázisod körüli 4 kijelölt (<code>IDE</code>) mező egyikére. Saját zászló mezőjére nem léphetsz, kiütéskor a zászló a földön marad (csak az ellenfél veheti fel).</li>
+            <li><b>Átjutás:</b> Középső szentély elérése gyalogossal a csapdazáron keresztül (a Pöffeteg vető megsemmisíti a csapdákat).</li>
+            <li><b>A domb királya:</b> 3 pont (ÉK, Közép, DNy) tartása — minden kör elején +1 pont jár tartott pontonként; az első 6 pontos csapat nyer.</li>
+          </ul>
+          <h3>Osztályok és fegyverek</h3>
+          <ul>
+            <li><b>Tank (Vaddisznó / Borz) — 120 makk | 40 AP, 120 HP:</b> Erős elülső páncél (12/7/2). <i>Pöffeteg vető:</i> <b>2×2 mezőn robban</b> (üres mezőre is lőhető!), 1 töltény, max. 4 db, 25 AP újratöltés. + Erős közelharc (10 AP).</li>
+            <li><b>Felderítő (Mókus / Nyest) — 90 makk | 55 AP, 75 HP:</b> Nagy látótáv (10). <i>Futás [C]:</i> 40%-kal olcsóbb a mozgás (nincs reakciótűz). <i>Makk pisztoly:</i> 5 töltény (∞ tartalék, 12 AP töltés), közelre erős, távolra gyengébb.</li>
+            <li><b>Mesterlövész (Bagoly / Karvaly) — 110 makk | 45 AP, 70 HP:</b> Repül (fix 11 AP/mező, átrepül fán, vízen, csapdán). Látja az osonót és 5 mezőn belül a csapdákat! <i>Som puska:</i> 1 töltény (∞ tartalék, 25 AP töltés), 1–2 mezőn pontatlan.</li>
+            <li><b>Csapdász (Sün / Róka) — 100 makk | 50 AP, 85 HP:</b> <i>Osonás [C]:</i> csak Mesterlövész látja (támadáskor vagy 1 mezős közelségnél lelepleződik). 3 db <i>Csapda [T]</i> (15 AP). <i>Áfonya pisztoly:</i> 3 töltény (14 AP töltés) + közelharc.</li>
+          </ul>
+          <h3>Reakciótűz és Alkalmi támadás</h3>
+          <p><b>Távolsági őrtűz:</b> ha be van kapcsolva (<code>O</code>-val), körönként legfeljebb <b>1 gyors lövést</b> ad le a látókúpba lépő ellenségre (AP és töltény szükséges).<br/>
+          <b>Közelharci alkalmi támadás:</b> ha valaki ellép egy szomszédos ellenség mellől, az ingyen (0 AP) megpróbálja megütni menekülés közben (körönként egyszer).</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
