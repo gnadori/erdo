@@ -8,6 +8,7 @@ import {
   TEAM_INFO,
   getProgressiveUnitCost,
 } from '../data/units.js';
+import { AI_DIFFICULTIES } from '../ai/bot.js';
 import { DIRS } from '../engine/types.js';
 import { filterLogForViewer } from '../engine/visibilityFilter.js';
 import { VictorySceneRenderer } from './victoryScene.js';
@@ -46,6 +47,9 @@ export class TacticalUI {
     this.toast = document.getElementById('toast-banner');
 
     this.lobbyModal = document.getElementById('lobby-modal');
+    this.lobbyAiDiffChips = document.getElementById('lobby-ai-diff-chips');
+    this.btnResumeSolo = document.getElementById('btn-resume-solo');
+    this.btnPlaySolo = document.getElementById('btn-play-solo');
     this.btnResumeHotseat = document.getElementById('btn-resume-hotseat');
     this.btnPlayHotseat = document.getElementById('btn-play-hotseat');
     this.btnResumeRoom = document.getElementById('btn-resume-room');
@@ -121,6 +125,8 @@ export class TacticalUI {
     document.getElementById('btn-help').addEventListener('click', () => this.helpModal.classList.remove('hidden'));
     document.getElementById('btn-close-help').addEventListener('click', () => this.helpModal.classList.add('hidden'));
 
+    this.btnResumeSolo.addEventListener('click', () => handlers.onResumeSolo?.());
+    this.btnPlaySolo.addEventListener('click', () => handlers.onPlaySolo?.());
     this.btnResumeHotseat.addEventListener('click', () => handlers.onResumeHotseat?.());
     this.btnPlayHotseat.addEventListener('click', () => handlers.onPlayHotseat?.());
     this.btnResumeRoom.addEventListener('click', () => handlers.onResumeRoom?.());
@@ -153,6 +159,23 @@ export class TacticalUI {
     if (prefillCode) {
       this.inputRoomCode.value = String(prefillCode).toUpperCase();
     }
+    const activeDiff = resumeInfo.aiDifficulty || 'normal';
+    if (this.lobbyAiDiffChips) {
+      this.lobbyAiDiffChips.innerHTML = '';
+      for (const diff of Object.values(AI_DIFFICULTIES)) {
+        const chip = document.createElement('button');
+        chip.className = 'config-chip' + (diff.id === activeDiff ? ' active' : '');
+        chip.textContent = diff.label;
+        chip.addEventListener('click', () => this.handlers.onSelectAiDifficulty?.(diff.id));
+        this.lobbyAiDiffChips.appendChild(chip);
+      }
+    }
+    if (resumeInfo.soloLabel) {
+      this.btnResumeSolo.textContent = `Folytatás: ${resumeInfo.soloLabel}`;
+      this.btnResumeSolo.classList.remove('hidden');
+    } else {
+      this.btnResumeSolo.classList.add('hidden');
+    }
     if (resumeInfo.hotseatLabel) {
       this.btnResumeHotseat.textContent = `Folytatás: ${resumeInfo.hotseatLabel}`;
       this.btnResumeHotseat.classList.remove('hidden');
@@ -175,12 +198,19 @@ export class TacticalUI {
   }
 
   setLobbyBusy(busy, errorMsg = '') {
+    this.btnResumeSolo.disabled = busy;
+    this.btnPlaySolo.disabled = busy;
     this.btnResumeHotseat.disabled = busy;
     this.btnPlayHotseat.disabled = busy;
     this.btnResumeRoom.disabled = busy;
     this.btnCreateRoom.disabled = busy;
     this.btnJoinRoom.disabled = busy;
     this.inputRoomCode.disabled = busy;
+    if (this.lobbyAiDiffChips) {
+      for (const btn of this.lobbyAiDiffChips.querySelectorAll('button')) {
+        btn.disabled = busy;
+      }
+    }
     if (errorMsg) {
       this.lobbyError.textContent = errorMsg;
       this.lobbyError.classList.remove('hidden');
@@ -366,10 +396,12 @@ export class TacticalUI {
 
   render(state, actionMode, isLocked, session = {}) {
     const isOnline = session.mode === 'online';
-    const viewTeam = isOnline && session.localTeam ? session.localTeam : state.activeTeam;
-    const isMyTurn = !isOnline || session.isMyTurn !== false;
+    const isSolo = session.mode === 'solo';
+    const isSingleView = isOnline || isSolo;
+    const viewTeam = isOnline && session.localTeam ? session.localTeam : isSolo ? 'red' : state.activeTeam;
+    const isMyTurn = !isSingleView || session.isMyTurn !== false;
     const canAct = !isLocked && isMyTurn;
-    const selectedUnitId = isOnline
+    const selectedUnitId = isSingleView
       ? session.selectedUnitId ?? state.selectedUnitId
       : state.selectedUnitId;
 
@@ -379,6 +411,12 @@ export class TacticalUI {
       this.presencePill.textContent = session.opponentOnline ? 'Ellenfél online' : 'Ellenfél offline';
       this.presencePill.className = `turn-pill presence-pill ${session.opponentOnline ? 'online' : 'offline'}`;
       this.btnRestart.classList.toggle('hidden', session.localTeam !== 'red');
+    } else if (isSolo) {
+      const diffLabel = (AI_DIFFICULTIES[session.aiDifficulty] || AI_DIFFICULTIES.normal).label;
+      this.roomPill.classList.add('hidden');
+      this.presencePill.textContent = `AI: ${diffLabel}`;
+      this.presencePill.className = 'turn-pill presence-pill online';
+      this.btnRestart.classList.remove('hidden');
     } else {
       this.roomPill.classList.add('hidden');
       this.presencePill.classList.add('hidden');
@@ -386,7 +424,13 @@ export class TacticalUI {
     }
 
     const team = TEAM_INFO[state.activeTeam];
-    const teamSuffix = isOnline ? (state.activeTeam === session.localTeam ? ' (Te)' : ' (Ellenfél)') : '';
+    let teamSuffix = '';
+    if (isOnline) {
+      teamSuffix = state.activeTeam === session.localTeam ? ' (Te)' : ' (Ellenfél)';
+    } else if (isSolo) {
+      const diffLabel = (AI_DIFFICULTIES[session.aiDifficulty] || AI_DIFFICULTIES.normal).label;
+      teamSuffix = state.activeTeam === 'red' ? ' (Te)' : ` (AI — ${diffLabel})`;
+    }
     this.teamBanner.textContent = `${team.name}${teamSuffix}`;
     this.teamBanner.className = `team-banner ${state.activeTeam}`;
     this.renderObjectivePill(state, viewTeam);
@@ -427,12 +471,12 @@ export class TacticalUI {
     } else {
       this.shopModal.classList.add('hidden');
       this.turnPill.textContent = `${state.turnNumber}. kör`;
-      this.renderRoster(state, isLocked, viewTeam, selectedUnitId, isOnline);
+      this.renderRoster(state, isLocked, viewTeam, selectedUnitId, isSingleView);
       this.renderSelectedUnit(state, selectedUnitId);
       this.renderActions(state, actionMode, !canAct, session, selectedUnitId);
     }
 
-    this.renderLog(state, viewTeam, isOnline);
+    this.renderLog(state, viewTeam, isSingleView);
     this.renderOverlays(state, session);
   }
 
@@ -624,6 +668,8 @@ export class TacticalUI {
     doneBtn.disabled = !allPlaced || setupSubmitted;
     if (isOnline) {
       doneBtn.textContent = setupSubmitted ? 'Várakozás a másik csapatra...' : 'Felállás kész! [Enter]';
+    } else if (session.mode === 'solo') {
+      doneBtn.textContent = 'Felállás kész → Csata az AI ellen! [Enter]';
     } else {
       doneBtn.textContent = team === 'red' ? 'Felállás kész → Kék csapat [Enter]' : 'Felállás kész → Csata! [Enter]';
     }
@@ -709,12 +755,16 @@ export class TacticalUI {
   }
 
   renderActions(state, actionMode, isLocked, session = {}, selectedUnitId = state.selectedUnitId) {
-    const isOnline = session.mode === 'online';
-    const isOpponentTurn = isOnline && session.isMyTurn === false;
+    const isSingleView = session.mode === 'online' || session.mode === 'solo';
+    const isOpponentTurn = isSingleView && session.isMyTurn === false;
+    const waitHint =
+      session.mode === 'solo'
+        ? `⏳ A Kék AI (${(AI_DIFFICULTIES[session.aiDifficulty] || AI_DIFFICULTIES.normal).label}) lép... Saját egységeidet megvizsgálhatod.`
+        : `⏳ Az ellenfél (${TEAM_INFO[state.activeTeam].name}) lép... Saját egységeidet megvizsgálhatod.`;
     const u = state.units.find((x) => x.id === selectedUnitId);
     if (!u || !u.alive) {
       this.actionPanel.innerHTML = isOpponentTurn
-        ? `<div class="action-hint">⏳ Az ellenfél (${TEAM_INFO[state.activeTeam].name}) lép... Saját egységeidet megvizsgálhatod.</div>`
+        ? `<div class="action-hint">${waitHint}</div>`
         : '';
       return;
     }
@@ -857,7 +907,7 @@ export class TacticalUI {
     const hint = document.createElement('div');
     hint.className = 'action-hint';
     if (isOpponentTurn) {
-      hint.textContent = `⏳ Az ellenfél (${TEAM_INFO[state.activeTeam].name}) lép... Saját egységeidet megvizsgálhatod.`;
+      hint.textContent = waitHint;
     } else {
       hint.textContent = MODE_HINTS[actionMode] || '';
     }
@@ -867,8 +917,8 @@ export class TacticalUI {
     this.actionPanel.appendChild(hint);
   }
 
-  renderLog(state, viewTeam = state.activeTeam, isOnline = false) {
-    const visibleLog = filterLogForViewer(state, viewTeam, isOnline);
+  renderLog(state, viewTeam = state.activeTeam, isSingleView = false) {
+    const visibleLog = filterLogForViewer(state, viewTeam, isSingleView);
     const recent = visibleLog.slice(-24).reverse();
     this.combatLog.innerHTML = recent
       .map((line) => `<div class="log-line">${line}</div>`)
@@ -877,7 +927,8 @@ export class TacticalUI {
 
   renderOverlays(state, session = {}) {
     const isOnline = session.mode === 'online';
-    if (state.phase === 'handoff' && !isOnline) {
+    const isSingleView = isOnline || session.mode === 'solo';
+    if (state.phase === 'handoff' && !isSingleView) {
       const info = TEAM_INFO[state.activeTeam];
       this.handoffTag.textContent = info.name;
       this.handoffTag.className = `curtain-team-tag ${state.activeTeam}`;

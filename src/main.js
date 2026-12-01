@@ -1,3 +1,10 @@
+import {
+  AI_DIFFICULTIES,
+  chooseNextAiAction,
+  createAiMemory,
+  createAiTurnContext,
+  runAiSetup,
+} from './ai/bot.js';
 import { isValidDeployTile } from './data/maps.js';
 import { TERRAIN } from './data/terrain.js';
 import { ROSTER, STARTING_BUDGET } from './data/units.js';
@@ -14,9 +21,13 @@ import { attackSide, chebyshevDist, dirFromDelta, getOtherTeam, getTrapAt, getUn
 import { filterEventsForViewer } from './engine/visibilityFilter.js';
 import {
   clearHotseatSave,
+  clearSoloSave,
   describeHotseatSave,
+  describeSoloSave,
   loadHotseatSave,
+  loadSoloSave,
   saveHotseatState,
+  saveSoloState,
 } from './net/localSave.js';
 import { OnlineRoomClient } from './net/onlineRoom.js';
 import { SoundManager } from './render/audio.js';
@@ -44,9 +55,13 @@ let actionMode = 'move';
 let hoverTile = null;
 let lastMouseCss = { x: 0, y: 0 };
 let localSelectedUnitId = null;
+let aiMemory = createAiMemory();
+let aiRunToken = 0;
 
 const session = {
-  mode: 'lobby', // 'lobby' | 'hotseat' | 'online'
+  mode: 'lobby', // 'lobby' | 'solo' | 'hotseat' | 'online'
+  aiDifficulty: 'normal',
+  aiThinking: false,
   localTeam: null,
   roomCode: null,
   roomStatus: null,
@@ -138,6 +153,8 @@ const ui = new TacticalUI({
     }
   },
   async onRestart() {
+    aiRunToken++;
+    session.aiThinking = false;
     if (session.mode === 'online') {
       if (session.localTeam !== 'red') {
         ui.showToast('Csak a házigazda indíthat új meccset.');
@@ -151,8 +168,12 @@ const ui = new TacticalUI({
       }
       return;
     }
+    if (session.mode === 'solo') {
+      clearSoloSave();
+      aiMemory = createAiMemory();
+    }
     actionMode = 'move';
-    dispatch({ type: 'RESTART' });
+    dispatch({ type: 'RESTART', skipHandoff: session.mode === 'solo' });
   },
   onCenter() {
     if (state.phase === 'deploy') {
@@ -180,7 +201,7 @@ const ui = new TacticalUI({
   },
   onQuickBattle() {
     actionMode = 'move';
-    dispatch({ type: 'SKIP_TO_QUICK_BATTLE' });
+    dispatch({ type: 'SKIP_TO_QUICK_BATTLE', skipHandoff: session.mode === 'solo' });
     centerOnUnit(getSelectedUnit()?.id);
   },
   onFinishShop() {
@@ -202,6 +223,74 @@ const ui = new TacticalUI({
   },
   onFinishDeploy() {
     dispatch({ type: 'FINISH_DEPLOY' });
+  },
+  onSelectAiDifficulty(diffId) {
+    if (!AI_DIFFICULTIES[diffId]) return;
+    session.aiDifficulty = diffId;
+    ui.showLobby('', '', getLobbyResumeInfo());
+  },
+  async onResumeSolo() {
+    const saved = loadSoloSave();
+    if (!saved) {
+      ui.showToast('Nem található mentett egyjátékos meccs.');
+      return;
+    }
+    aiRunToken++;
+    session.aiThinking = false;
+    if (session.mode === 'online') {
+      await onlineClient.leaveRoom();
+    }
+    session.mode = 'solo';
+    session.aiDifficulty = saved.difficulty || session.aiDifficulty || 'normal';
+    session.localTeam = 'red';
+    session.roomCode = null;
+    session.roomStatus = null;
+    session.opponentOnline = false;
+    session.setupSubmitted = false;
+    session.isSyncing = false;
+    session.lastAppliedSeq = 0;
+    session.launchingBattle = false;
+    aiMemory = createAiMemory();
+    localSelectedUnitId = null;
+    state = saved.state;
+    actionMode = 'move';
+    syncLocalSelection();
+    ui.hideLobby();
+    ui.hideWaitingRoom();
+    if (state.phase === 'deploy') {
+      centerOnDeployZone('red');
+    } else if (state.phase === 'playing') {
+      centerOnUnit(getSelectedUnit()?.id);
+    }
+    refreshUI();
+    ui.showToast('Mentett egyjátékos meccs betöltve!');
+    if (state.phase === 'playing' && state.activeTeam === 'blue') {
+      runAiTurnLoop();
+    }
+  },
+  async onPlaySolo() {
+    aiRunToken++;
+    session.aiThinking = false;
+    clearSoloSave();
+    if (session.mode === 'online') {
+      await onlineClient.leaveRoom();
+    }
+    session.mode = 'solo';
+    session.localTeam = 'red';
+    session.roomCode = null;
+    session.roomStatus = null;
+    session.opponentOnline = false;
+    session.setupSubmitted = false;
+    session.isSyncing = false;
+    session.lastAppliedSeq = 0;
+    session.launchingBattle = false;
+    aiMemory = createAiMemory();
+    localSelectedUnitId = null;
+    state = createInitialState('tolgyes', { skipHandoff: true });
+    actionMode = 'move';
+    ui.hideLobby();
+    ui.hideWaitingRoom();
+    refreshUI();
   },
   async onResumeHotseat() {
     const saved = loadHotseatSave();
@@ -340,9 +429,12 @@ const ui = new TacticalUI({
 });
 
 function getLobbyResumeInfo() {
+  const savedSolo = loadSoloSave();
   const savedHotseat = loadHotseatSave();
   const savedOnline = onlineClient.getSavedSession();
   return {
+    aiDifficulty: session.aiDifficulty,
+    soloLabel: savedSolo ? describeSoloSave(savedSolo) : null,
     hotseatLabel: savedHotseat ? describeHotseatSave(savedHotseat) : null,
     online: savedOnline || null,
   };
@@ -370,6 +462,8 @@ async function joinOnlineRoom(rawCode) {
 }
 
 async function leaveOnlineToLobby() {
+  aiRunToken++;
+  session.aiThinking = false;
   if (session.mode === 'online') {
     await onlineClient.leaveRoom();
   }
@@ -390,11 +484,15 @@ async function leaveOnlineToLobby() {
 }
 
 function getViewTeam() {
-  return session.mode === 'online' && session.localTeam ? session.localTeam : state.activeTeam;
+  if (session.mode === 'online' && session.localTeam) return session.localTeam;
+  if (session.mode === 'solo') return 'red';
+  return state.activeTeam;
 }
 
 function isMyTurn() {
-  return session.mode !== 'online' || state.activeTeam === session.localTeam;
+  if (session.mode === 'online') return state.activeTeam === session.localTeam;
+  if (session.mode === 'solo') return state.activeTeam === 'red' && !session.aiThinking;
+  return true;
 }
 
 function syncLocalSelection() {
@@ -413,7 +511,7 @@ function syncLocalSelection() {
 }
 
 function getSelectedUnit() {
-  if (session.mode === 'online' && state.phase === 'playing') {
+  if ((session.mode === 'online' || session.mode === 'solo') && state.phase === 'playing') {
     const viewTeam = getViewTeam();
     const cur = state.units.find(
       (u) => u.id === localSelectedUnitId && u.team === viewTeam && u.alive
@@ -430,6 +528,8 @@ function getUiSession() {
   const sel = getSelectedUnit();
   return {
     mode: session.mode,
+    aiDifficulty: session.aiDifficulty,
+    aiThinking: session.aiThinking,
     localTeam: session.localTeam,
     roomCode: session.roomCode,
     roomStatus: session.roomStatus,
@@ -603,8 +703,156 @@ function handleRoomUpdate(room) {
   }
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function runAiTurnLoop() {
+  const token = ++aiRunToken;
+  session.aiThinking = true;
+  refreshUI();
+
+  const turnCtx = createAiTurnContext();
+
+  try {
+    while (
+      token === aiRunToken &&
+      session.mode === 'solo' &&
+      state.phase === 'playing' &&
+      state.activeTeam === 'blue'
+    ) {
+      while (effects.isAnimating()) {
+        if (token !== aiRunToken) return;
+        await sleep(50);
+      }
+      if (
+        token !== aiRunToken ||
+        session.mode !== 'solo' ||
+        state.phase !== 'playing' ||
+        state.activeTeam !== 'blue'
+      ) {
+        return;
+      }
+
+      let action = chooseNextAiAction(state, 'blue', session.aiDifficulty, aiMemory, turnCtx);
+      let res = applyAction(state, action);
+      if (res.error) {
+        if (action.unitId) {
+          turnCtx.doneUnits.add(action.unitId);
+          continue;
+        }
+        action = { type: 'END_TURN' };
+        res = applyAction(state, action);
+        if (res.error) break;
+      }
+
+      turnCtx.totalActions += 1;
+      if (action.unitId) {
+        turnCtx.unitActions.set(action.unitId, (turnCtx.unitActions.get(action.unitId) ?? 0) + 1);
+      }
+
+      const prevState = state;
+      const filtered = filterEventsForViewer(prevState, res.state, res.events, 'red');
+      state = res.state;
+      syncLocalSelection();
+      effects.enqueueEvents(filtered);
+      sound.playEvents(filtered);
+      refreshUI();
+
+      if (state.phase === 'victory') {
+        sound.playSfx('victory', 320);
+        clearSoloSave();
+        return;
+      }
+      if (action.type === 'END_TURN') {
+        break;
+      }
+      await sleep(filtered.length > 0 ? 320 : 50);
+    }
+  } finally {
+    if (token === aiRunToken) {
+      session.aiThinking = false;
+      if (session.mode === 'solo' && state.phase === 'playing' && state.activeTeam === 'red') {
+        saveSoloState(state, session.aiDifficulty);
+        sound.playSfx('chime', 160);
+        ui.showToast(`A te köröd! (${state.turnNumber}. kör)`);
+        centerOnUnit(getSelectedUnit()?.id);
+      }
+      refreshUI();
+    }
+  }
+}
+
 function dispatch(action) {
   if (session.mode === 'lobby') return false;
+
+  if (session.mode === 'solo') {
+    if (state.phase === 'playing' && action.type === 'SELECT_UNIT') {
+      const u = state.units.find((x) => x.id === action.unitId && x.alive && x.team === 'red');
+      if (!u) return false;
+      localSelectedUnitId = u.id;
+      if (state.activeTeam === 'red') {
+        state.selectedUnitId = u.id;
+      }
+      refreshUI();
+      return true;
+    }
+
+    if (
+      action.type !== 'RESTART' &&
+      action.type !== 'SKIP_TO_QUICK_BATTLE' &&
+      state.phase === 'playing' &&
+      (!isMyTurn() || session.aiThinking)
+    ) {
+      ui.showToast('Most a Kék AI lép.');
+      return false;
+    }
+
+    if (action.type === 'RESTART') {
+      clearSoloSave();
+    }
+
+    const prevPhase = state.phase;
+    const res = applyAction(state, action);
+    if (res.error) {
+      ui.showToast(res.error);
+      return false;
+    }
+    state = res.state;
+    effects.enqueueEvents(res.events);
+    sound.playEvents(res.events, state);
+
+    if (prevPhase === 'deploy' && state.phase === 'handoff' && state.activeTeam === 'blue') {
+      state = runAiSetup(state, 'blue', session.aiDifficulty);
+      syncLocalSelection();
+      saveSoloState(state, session.aiDifficulty);
+      centerOnUnit(getSelectedUnit()?.id);
+      sound.playSfx('chime');
+      ui.showToast('A Kék AI felállt — 1. kör, te kezdesz!');
+      refreshUI();
+      return true;
+    }
+
+    if (prevPhase !== 'victory' && state.phase === 'victory') {
+      sound.playSfx('victory', 320);
+    }
+
+    if (state.phase === 'playing') {
+      syncLocalSelection();
+    }
+
+    if (state.phase === 'victory') {
+      clearSoloSave();
+    } else {
+      saveSoloState(state, session.aiDifficulty);
+    }
+    refreshUI();
+
+    if (state.phase === 'playing' && state.activeTeam === 'blue') {
+      runAiTurnLoop();
+    }
+    return true;
+  }
 
   if (session.mode === 'online') {
     if (session.roomStatus === 'waiting') return false;

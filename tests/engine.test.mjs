@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import {
+  chooseNextAiAction,
+  createAiMemory,
+  createAiTurnContext,
+  runAiSetup,
+} from '../src/ai/bot.js';
 import { MAP_LIST, buildMapGrid, isValidDeployTile } from '../src/data/maps.js';
 import { TERRAIN } from '../src/data/terrain.js';
 import { MAX_SQUAD_SIZE, STARTING_BUDGET, getProgressiveUnitCost } from '../src/data/units.js';
@@ -10,7 +16,16 @@ import { computeReachableTiles } from '../src/engine/pathfinding.js';
 import { applyAction, createBattleStateFromSetups, createInitialState, createTeamSetupState } from '../src/engine/state.js';
 import { attackSide, tileKey } from '../src/engine/types.js';
 import { filterEventsForViewer, filterLogForViewer } from '../src/engine/visibilityFilter.js';
-import { clearHotseatSave, describeHotseatSave, loadHotseatSave, saveHotseatState } from '../src/net/localSave.js';
+import {
+  clearHotseatSave,
+  clearSoloSave,
+  describeHotseatSave,
+  describeSoloSave,
+  loadHotseatSave,
+  loadSoloSave,
+  saveHotseatState,
+  saveSoloState,
+} from '../src/net/localSave.js';
 import { getOrCreatePlayerId } from '../src/net/onlineRoom.js';
 import { gridToScreen, screenToGrid } from '../src/render/iso.js';
 
@@ -1064,4 +1079,142 @@ test('trapper can disarm enemy and neutral traps (10 AP, range <= 1) without bre
   // Blue viewer log filters out enemy empty sweep line
   const blueLog = filterLogForViewer(emptyRes.state, 'blue', true);
   assert.equal(blueLog.some((l) => l.includes('átvizsgálta a mezőt')), false);
+});
+
+test('AI setup (runAiSetup) configures and deploys valid squads across all 4 modes and 3 difficulties', () => {
+  for (const modeId of ['elimination', 'ctf', 'koth', 'breakthrough']) {
+    for (const diff of ['easy', 'normal', 'hard']) {
+      let state = createInitialState('tolgyes', { modeId, skipHandoff: true });
+      state = applyAction(state, { type: 'APPLY_PRESET_SQUAD' }).state;
+      state = applyAction(state, { type: 'FINISH_SHOP' }).state;
+      state = applyAction(state, { type: 'AUTO_DEPLOY' }).state;
+      state = applyAction(state, { type: 'FINISH_DEPLOY' }).state;
+
+      state = runAiSetup(state, 'blue', diff, () => 0.4);
+      assert.equal(state.phase, 'playing');
+      assert.equal(state.activeTeam, 'red');
+      assert.equal(state.skipHandoff, true);
+
+      const blueUnits = state.units.filter((u) => u.team === 'blue');
+      assert.ok(blueUnits.length >= 1 && blueUnits.length <= MAX_SQUAD_SIZE);
+      assert.ok(state.budgets.blue >= 0);
+      for (const u of blueUnits) {
+        assert.equal(u.deployed, true);
+        assert.ok(isValidDeployTile(state.map, 'blue', u.x, u.y));
+        if (modeId === 'ctf') {
+          const bFlag = state.objectivesState.flags.blue;
+          assert.equal(u.x === bFlag.x && u.y === bFlag.y, false);
+        }
+      }
+    }
+  }
+});
+
+test('AI combat & Fog-of-War fairness: attacks visible targets, never cheats stealth, avoids spotted traps, terminates turn', () => {
+  // 1. Attacks visible Red enemy when in range
+  let s1 = makeFlatState();
+  s1.skipHandoff = true;
+  s1 = applyAction(s1, { type: 'END_TURN' }).state; // Blue turn
+  assert.equal(s1.activeTeam, 'blue');
+  getUnit(s1, 'vaddiszno').x = 8;
+  getUnit(s1, 'vaddiszno').y = 8;
+  getUnit(s1, 'nyest').x = 11;
+  getUnit(s1, 'nyest').y = 8;
+  getUnit(s1, 'nyest').facing = 6; // facing west toward (8,8)
+
+  const mem1 = createAiMemory();
+  const ctx1 = createAiTurnContext();
+  const act1 = chooseNextAiAction(s1, 'blue', 'hard', mem1, ctx1, () => 0.2);
+  assert.equal(act1.type, 'ATTACK');
+  assert.equal(act1.targetX, 8);
+  assert.equal(act1.targetY, 8);
+
+  // 2. Does NOT know about sneaking Trapper far away in Fog of War
+  let s2 = makeFlatState();
+  s2.skipHandoff = true;
+  const sun = getUnit(s2, 'sun');
+  sun.x = 3;
+  sun.y = 3;
+  sun.facing = 2;
+  s2 = applyAction(s2, { type: 'TOGGLE_SNEAK', unitId: 'sun' }).state;
+  for (const id of ['vaddiszno', 'mokus', 'bagoly']) {
+    getUnit(s2, id).alive = false;
+  }
+  s2 = applyAction(s2, { type: 'END_TURN' }).state;
+  getUnit(s2, 'borz').x = 11;
+  getUnit(s2, 'borz').y = 11;
+  getUnit(s2, 'borz').facing = 7;
+
+  const mem2 = createAiMemory();
+  updateCheck: {
+    const ctx2 = createAiTurnContext();
+    const act2 = chooseNextAiAction(s2, 'blue', 'hard', mem2, ctx2, () => 0.5);
+    assert.equal(mem2.lastSeen.sun, undefined);
+    assert.notEqual(act2.type, 'ATTACK');
+    break updateCheck;
+  }
+
+  // 3. Full AI turn terminates cleanly with END_TURN without hitting spotted trap
+  let s3 = makeFlatState();
+  s3.skipHandoff = true;
+  s3 = applyAction(s3, { type: 'END_TURN' }).state;
+  getUnit(s3, 'karvaly').x = 13;
+  getUnit(s3, 'karvaly').y = 12;
+  getUnit(s3, 'karvaly').facing = 6;
+  getUnit(s3, 'nyest').x = 12;
+  getUnit(s3, 'nyest').y = 12;
+  getUnit(s3, 'nyest').facing = 6;
+  // Red trap right in front of Nyest at (11,12), spotted by Karvaly within 4 tiles
+  s3.traps.push({ id: 't_vis', team: 'red', ownerId: 'sun', x: 11, y: 12 });
+
+  const mem3 = createAiMemory();
+  const ctx3 = createAiTurnContext();
+  let steps = 0;
+  let ended = false;
+  while (steps < 40 && s3.phase === 'playing' && s3.activeTeam === 'blue') {
+    const act = chooseNextAiAction(s3, 'blue', 'hard', mem3, ctx3, () => 0.3);
+    const res = applyAction(s3, act);
+    assert.equal(res.error, undefined);
+    s3 = res.state;
+    ctx3.totalActions += 1;
+    if (act.unitId) ctx3.unitActions.set(act.unitId, (ctx3.unitActions.get(act.unitId) ?? 0) + 1);
+    steps++;
+    if (act.type === 'END_TURN') {
+      ended = true;
+      break;
+    }
+  }
+  assert.ok(ended || s3.phase === 'victory');
+  // Spotted trap at (11,12) was NOT triggered by Nyest!
+  assert.equal(s3.traps.some((t) => t.id === 't_vis'), true);
+});
+
+test('soloSave persistence saves, restores difficulty + state, and clears on victory', () => {
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  };
+
+  const state = createInitialState('tolgyes', { skipSetup: true, skipHandoff: true });
+  state.turnNumber = 4;
+  assert.equal(saveSoloState(state, 'hard', mockStorage), true);
+
+  const loaded = loadSoloSave(mockStorage);
+  assert.ok(loaded);
+  assert.equal(loaded.difficulty, 'hard');
+  assert.equal(describeSoloSave(loaded), '4. kör — Nehéz AI');
+  assert.deepEqual(loaded.state, state);
+
+  state.phase = 'victory';
+  state.winner = 'red';
+  assert.equal(saveSoloState(state, 'hard', mockStorage), false);
+  assert.equal(loadSoloSave(mockStorage), null);
+
+  state.phase = 'playing';
+  saveSoloState(state, 'easy', mockStorage);
+  assert.equal(describeSoloSave(loadSoloSave(mockStorage)), '4. kör — Könnyű AI');
+  clearSoloSave(mockStorage);
+  assert.equal(loadSoloSave(mockStorage), null);
 });
